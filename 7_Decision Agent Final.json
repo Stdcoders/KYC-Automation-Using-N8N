@@ -320,7 +320,7 @@
           "parameters": [
             {
               "name": "Authorization",
-              "value": "Bearer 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"
+              "value": "Bearer <API_KEY>"
             },
             {
               "name": "Content-Type",
