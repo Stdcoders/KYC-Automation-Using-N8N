@@ -1,0 +1,179 @@
+{
+  "name": "4_Occupation classification Form Final",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// const raw = $input.first().json;\nconst raw = $input.first().json.body;\n\nfunction get(key) {\n  return (raw[key] || '').toString().trim();\n}\nconst accountNumber   = get('Enter your Account Number');\nconst occupation      = get('What is your current occupation?');\nconst workType        = get('Please specify your work / business type');\nconst incomeSource    = get('What is your main source of income?');\nconst annualIncome    = get('What is your annual income?');\nconst maritalStatus   = get('What is your marital status?');\nconst pepStatus       = get('Regulatory and Risk Declaration');\nconst specialCategory = get('Do you belong to any special category?');\nconst accountType     = get('Account Type') || 'Individual';\nconst incomePattern   = get('Nature of your income');\n\n// const valid = [\n//   'Salaried Employee','Self-employed / Business Owner',\n//   'Freelancer / Professional','Student','Homemaker',\n//   'Retired','Farmer / Agricultural','Daily Wage Worker',\n//   'Defence Personnel','NGO / Trust Worker','Unemployed'\n// ];\n// const classification = valid.includes(occupation) ? occupation : 'Unemployed';\n\nfunction normalize(str) {\n  return (str || '').toString().trim().toLowerCase();\n}\n\nconst occupationNorm = normalize(occupation);\n\nconst valid = [\n  'salaried employee',\n  'self-employed / business owner',\n  'freelancer / professional',\n  'student',\n  'homemaker',\n  'retired',\n  'farmer / agricultural',\n  'daily wage worker',\n  'defence personnel',\n  'ngo / trust worker',\n  'unemployed'\n];\n\nconst classification = valid.includes(occupationNorm)\n  ? occupation\n  : 'Unemployed';\n\nreturn [{\n  json: {\n    account_number: accountNumber,\n    classification,\n    occupation,\n    work_type: workType,\n    income_source: incomeSource,\n    annual_income: annualIncome,\n    marital_status: maritalStatus,\n    pep_status: pepStatus,\n    special_category: specialCategory,\n    account_type: accountType,\n    income_pattern: incomePattern,\n    is_government_employee: workType === 'Government Job',\n    is_pep: pepStatus === 'Politically Exposed Person',\n    is_related_to_pep: pepStatus === 'Related to PEP',\n    is_physically_disabled: specialCategory === 'Physically Disabled',\n    is_visually_impaired: specialCategory === 'Visually Impaired',\n    is_sc_st: specialCategory === 'SC / ST / Tribal',\n    submitted_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        176
+      ],
+      "id": "21a49025-0b0f-4726-bb24-0688202e709c",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "path": "smart-kyc-form",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "71e13ae9-fc8c-4a53-84aa-95d3f9f745c0",
+      "name": "Webhook",
+      "webhookId": "3d733a90-11cb-489b-902b-8ef566209a00"
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = `\n<!DOCTYPE html>\n<html>\n<head>\n  <title>Smart KYC Form</title>\n\n  <style>\n\n    body {\n      font-family: Arial, sans-serif;\n      background: #f4f7fb;\n      padding: 40px;\n    }\n\n    .container {\n      max-width: 700px;\n      margin: auto;\n      background: white;\n      padding: 30px;\n      border-radius: 12px;\n      box-shadow: 0 2px 10px rgba(0,0,0,0.1);\n    }\n\n    h1 {\n      text-align: center;\n      margin-bottom: 10px;\n    }\n\n    p {\n      text-align: center;\n      color: #666;\n      margin-bottom: 30px;\n    }\n\n    label {\n      font-weight: bold;\n      display: block;\n      margin-top: 18px;\n      margin-bottom: 8px;\n    }\n\n    input, select {\n      width: 100%;\n      padding: 12px;\n      border: 1px solid #ccc;\n      border-radius: 8px;\n      font-size: 14px;\n      box-sizing: border-box;\n    }\n\n    button {\n      margin-top: 30px;\n      width: 100%;\n      padding: 14px;\n      border: none;\n      background: #2563eb;\n      color: white;\n      font-size: 16px;\n      border-radius: 8px;\n      cursor: pointer;\n    }\n\n    button:hover {\n      background: #1d4ed8;\n    }\n\n    .loading-screen {\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      height: 100vh;\n      flex-direction: column;\n      background: #f4f7fb;\n      font-family: Arial, sans-serif;\n    }\n\n    .spinner {\n      width: 60px;\n      height: 60px;\n      border: 6px solid #ddd;\n      border-top: 6px solid #2563eb;\n      border-radius: 50%;\n      animation: spin 1s linear infinite;\n    }\n\n    @keyframes spin {\n      100% {\n        transform: rotate(360deg);\n      }\n    }\n\n  </style>\n</head>\n\n<body>\n\n<div class=\"container\">\n\n<h1>Smart KYC Form</h1>\n\n<p>Please fill in the following details for KYC verification.</p>\n\n<form id=\"kycForm\">\n\n<label>Enter your Account Number</label>\n<input\n  type=\"number\"\n  name=\"Enter your Account Number\"\n  required\n>\n\n<label>What is your current occupation?</label>\n<select name=\"What is your current occupation?\" required>\n  <option value=\"\">Select</option>\n  <option>Salaried Employee</option>\n  <option>Self-employed / Business Owner</option>\n  <option>Freelancer / Professional</option>\n  <option>Student</option>\n  <option>Homemaker</option>\n  <option>Retired</option>\n  <option>Farmer / Agricultural</option>\n  <option>Daily Wage Worker</option>\n  <option>Defence personnel</option>\n  <option>NGO / Trust worker</option>\n  <option>Unemployed</option>\n</select>\n\n<label>Please specify your work / business type</label>\n<select name=\"Please specify your work / business type\" required>\n  <option value=\"\">Select</option>\n  <option>Small Business</option>\n  <option>Startup</option>\n  <option>Import / Export</option>\n  <option>Trader (including stock market)</option>\n  <option>NGO / Social Work</option>\n  <option>Seasonal Work</option>\n  <option>Government Job</option>\n  <option>Private Sector Job</option>\n  <option>Not Applicable</option>\n</select>\n\n<label>What is your main source of income?</label>\n<select name=\"What is your main source of income?\" required>\n  <option value=\"\">Select</option>\n  <option>Salary</option>\n  <option>Business Income</option>\n  <option>Freelance Income</option>\n  <option>Agriculture</option>\n  <option>Investments</option>\n  <option>Pension</option>\n  <option>Daily Wages</option>\n  <option>No Income</option>\n</select>\n\n<label>What is your annual income?</label>\n<select name=\"What is your annual income?\" required>\n  <option value=\"\">Select</option>\n  <option>No Income</option>\n  <option>Below 2.5 lakh</option>\n  <option>2.5 to 5 lakh</option>\n  <option>5 to 10 lakh</option>\n  <option>Above 10 lakh</option>\n</select>\n\n<label>What is your marital status?</label>\n<select name=\"What is your marital status?\">\n  <option value=\"\">Select</option>\n  <option>Single</option>\n  <option>Married</option>\n  <option>Divorced</option>\n  <option>Widowed</option>\n</select>\n\n<label>Regulatory and Risk Declaration</label>\n<select name=\"Regulatory and Risk Declaration\" required>\n  <option value=\"\">Select</option>\n  <option>None</option>\n  <option>Politically Exposed Person</option>\n  <option>Related to PEP</option>\n</select>\n\n<label>Do you belong to any special category?</label>\n<select name=\"Do you belong to any special category?\" required>\n  <option value=\"\">Select</option>\n  <option>None</option>\n  <option>Physically Disabled</option>\n  <option>Visually Impaired</option>\n  <option>SC / ST / Tribal</option>\n</select>\n\n<label>Account Type</label>\n<select name=\"Account Type\" required>\n  <option value=\"\">Select</option>\n  <option>Individual</option>\n  <option>Joint Account</option>\n</select>\n\n<label>Nature of your income</label>\n<select name=\"Nature of your income\">\n  <option value=\"\">Select</option>\n  <option>Regular Monthly</option>\n  <option>Seasonal</option>\n  <option>Irregular / Daily</option>\n  <option>No Income</option>\n</select>\n\n<button type=\"submit\">\n  Submit KYC\n</button>\n\n</form>\n\n</div>\n\n<script>\n\nconst form = document.getElementById('kycForm');\n\nform.addEventListener('submit', async function(e) {\n\n  e.preventDefault();\n\n  document.body.innerHTML =\n    '<div class=\"loading-screen\">' +\n      '<div class=\"spinner\"></div>' +\n      '<h2 style=\"margin-top:30px;\">Checking your details...</h2>' +\n      '<p style=\"color:#666;\">Please wait while we prepare your KYC verification.</p>' +\n    '</div>';\n\n  const formData = new FormData(form);\n\n  try {\n\n    const response = await fetch(\n      'http://localhost:5678/webhook/smart-kyc-submit',\n      {\n        method: 'POST',\n        body: formData\n      }\n    );\n\n    const result = await response.json();\n\n    const accountNumber = result[0].output.account_number;\n\n    window.location.href =\n      'http://localhost:5678/webhook/unified-kyc?account_number=' +\n      accountNumber;\n\n  } catch (error) {\n\n    document.body.innerHTML =\n      '<div style=\"font-family:sans-serif;text-align:center;margin-top:100px;\">' +\n        '<h2>Something went wrong</h2>' +\n        '<p>Please try again.</p>' +\n      '</div>';\n\n    console.error(error);\n  }\n\n});\n\n</script>\n\n</body>\n</html>\n`;\n\nreturn [\n  {\n    json: {\n      html\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "d6fcc008-5da7-4fca-8316-11fc499cfb06",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{$json.html}}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        416,
+        0
+      ],
+      "id": "fd8ee532-82f6-42ff-a0dd-589de6580f6e",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "smart-kyc-submit",
+        "responseMode": "lastNode",
+        "responseData": "allEntries",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        176
+      ],
+      "id": "c4196583-53fc-4baf-a440-fcaa2d27264b",
+      "name": "Webhook1",
+      "webhookId": "33b45cab-3ab4-4f60-a627-0e76dfc1a088"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "XWiRzequRT3XzknY",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/XWiRzequRT3XzknY",
+          "cachedResultName": "5_Document Getter Agent Final"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": true,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        416,
+        176
+      ],
+      "id": "c50abfc4-eefd-4085-b937-a03ed0764256",
+      "name": "Call '5_Document Getter Agent Final'",
+      "executeOnce": false
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Call '5_Document Getter Agent Final'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d86f2024-2f5a-444f-b29b-74b561b4bfed",
+  "meta": {
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "rynPYUBRbpBTNtKO",
+  "tags": []
+}

@@ -1,0 +1,134 @@
+{
+  "name": "10_Tool-Agent Final",
+  "nodes": [
+    {
+      "parameters": {
+        "fromEmail": "rugvedsawant2510@gmail.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        4112,
+        592
+      ],
+      "id": "bcb6d9aa-6209-4d9e-9509-aefa3df5b3fc",
+      "name": "Send an Email",
+      "webhookId": "56ad35da-8cf9-4a7e-8c31-3d1cd5b5a2c7",
+      "credentials": {
+        "smtp": {
+          "id": "yEIM39zmqSziUPjn",
+          "name": "SMTP account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        3616,
+        592
+      ],
+      "id": "dd5dd7fa-b18f-4787-8ca0-a927937dec95",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM kyc_email_logs\nWHERE status = 'PENDING'\nORDER BY created_at DESC\nLIMIT 1;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3856,
+        592
+      ],
+      "id": "793640ed-ff91-4dec-9801-900a7f558c6e",
+      "name": "Fetch Email Logs",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE kyc_email_logs\nSET\n    status = 'SENT',\n    sent_at = NOW()\nWHERE id =\n{{ $('Fetch Email Logs').item.json.id }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4368,
+        592
+      ],
+      "id": "6df0cd50-2cff-4e6f-93ea-f4d00492133d",
+      "name": "Update Email Status to SENT",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Send an Email": {
+      "main": [
+        [
+          {
+            "node": "Update Email Status to SENT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Fetch Email Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Email Logs": {
+      "main": [
+        [
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "cde4c5f4-e9cd-4fa6-9f05-c0b6ab86780e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "zVi6AMtzj3JKs2Z5",
+  "tags": []
+}

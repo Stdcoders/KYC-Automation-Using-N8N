@@ -1,0 +1,95 @@
+{
+  "name": "2_KYC Upload Form Final",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "kyc/upload-form",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f9102008-7950-47c4-981e-6e3a38c03d11",
+      "name": "Webhook",
+      "webhookId": "c2cb0d05-7f36-4672-a5dd-7ca6588cc0b5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const accountNumber =\n  $json.query.account_number;\n\nconst html = `\n<!DOCTYPE html>\n<html>\n\n<head>\n\n<title>ID Verification</title>\n\n<style>\n\nbody{\n  font-family:Arial;\n  background:#f4f7fb;\n  padding:40px;\n}\n\n.container{\n  max-width:600px;\n  margin:auto;\n  background:white;\n  padding:30px;\n  border-radius:12px;\n  box-shadow:0 2px 10px rgba(0,0,0,0.1);\n}\n\nh1{\n  text-align:center;\n}\n\nlabel{\n  display:block;\n  margin-top:20px;\n  font-weight:bold;\n}\n\ninput{\n  width:100%;\n  padding:12px;\n  border:1px solid #ccc;\n  border-radius:8px;\n  margin-top:8px;\n}\n\nbutton{\n  width:100%;\n  margin-top:30px;\n  padding:14px;\n  background:#2563eb;\n  color:white;\n  border:none;\n  border-radius:8px;\n  cursor:pointer;\n}\n\n</style>\n\n</head>\n\n<body>\n\n<div class=\"container\">\n\n<h1>ID Verification</h1>\n\n<form\n  action=\"http://localhost:5678/webhook/kyc/verify-id\"\n  method=\"POST\"\n  enctype=\"multipart/form-data\"\n>\n\n<input\n  type=\"hidden\"\n  name=\"account_number\"\n  value=\"${accountNumber}\"\n>\n\n<label>Aadhaar Card</label>\n<input\n  type=\"file\"\n  name=\"aadhaar_file\"\n  required\n>\n\n<label>PAN Card</label>\n<input\n  type=\"file\"\n  name=\"pan_file\"\n  required\n>\n\n<button type=\"submit\">\n  Verify Documents\n</button>\n\n</form>\n\n</div>\n\n</body>\n</html>\n`;\n\nreturn [\n  {\n    json:{\n      html\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "013393ed-f6fd-4116-88e9-0f1da9c5811a",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        416,
+        0
+      ],
+      "id": "6c56d91a-ba69-4fb8-a254-d18627a33590",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6e8364c0-1ea1-4763-92e3-0f53b99b9ba1",
+  "meta": {
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "p4RcaH8IX71F77YY",
+  "tags": []
+}

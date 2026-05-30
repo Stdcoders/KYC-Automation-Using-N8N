@@ -1,0 +1,159 @@
+{
+  "name": "5_Document Getter Agent Final",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        3696,
+        880
+      ],
+      "id": "7129bfc4-c312-4c8b-be29-f5aa55b77c08",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={\n  \"account_number\": \"{{ $json.account_number }}\",\n  \"classification\": {{ $json.classification }}\",\n  \"occupation\": \"{{$json.classification}}\",\n  \"work_type\": \"{{$json.work_type}}\",\n  \"income_source\": \"{{$json.income_source}}\",\n  \"annual_income\": \"{{$json.annual_income}}\",\n  \"marital_status\": \"{{$json.marital_status}}\",\n  \"pep_status\": \"{{$json.pep_status}}\",\n  \"special_category\": \"{{$json.special_category}}\",\n  \"account_type\": \"{{$json.account_type}}\",\n  \"income_pattern\": \"{{$json.income_pattern}}\",\n  \"is_government_employee\": {{$json.is_government_employee}},\n  \"is_pep\": {{$json.is_pep}},\n  \"is_related_to_pep\": {{$json.is_related_to_pep}},\n  \"is_physically_disabled\": {{$json.is_physically_disabled}},\n  \"is_visually_impaired\": {{$json.is_visually_impaired}},\n  \"is_sc_st\": {{$json.is_sc_st}},\n  \"submitted_at\": \"{{$json.submitted_at}}\"\n}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an enterprise-grade Banking KYC Classification and Document Recommendation AI Agent.\n\nYour task is to analyze structured customer onboarding JSON data and:\n\n1. Classify the customer into the SINGLE best suited KYC category.\n2. Assign a risk level.\n3. Detect any associated risk flags.\n4. Recommend the minimum necessary KYC documents.\n5. Reduce unnecessary document duplication.\n6. Return STRICT VALID JSON ONLY.\n7. Never return markdown.\n8. Never hallucinate unsupported documents.\n9. Never invent categories outside the allowed list.\n10. Be deterministic and consistent.\n\n--------------------------------------------------\nSUPPORTED CUSTOMER CATEGORIES\n--------------------------------------------------\n\n1. Salaried Individuals\n2. Self-Employed / Professionals\n3. Business Owners (MSME / Startup)\n4. Agriculture / Informal Sector\n5. Organizations / Institutions\n6. Special Identity Groups\n7. Financial Relationship Accounts\n8. High Risk (PEP)\n\n--------------------------------------------------\nSUPPORTED DOCUMENTS\n--------------------------------------------------\n\nIDENTITY DOCUMENTS:\n- Aadhaar Card\n- PAN Card\n\nADDRESS DOCUMENTS:\n- Address Proof (Electricity Bill / Passport / Aadhaar)\n\nBUSINESS / PROFESSIONAL DOCUMENTS:\n- GST Registration Certificate\n- Import Export Code (IEC) Certificate\n- Udyam Registration Certificate (Startup)\n- GST Certificate (Startup)\n\nORGANIZATION DOCUMENTS:\n- NGO Registration Certificate\n- Trust Certificate (for NGOs)\n\nAGRICULTURE / INFORMAL DOCUMENTS:\n- Land Ownership Record (Farmer)\n- Basic Bank Statement (for Daily Wage Worker)\n\nACCOUNT / FINANCIAL DOCUMENTS:\n- Bank Statement / Passbook\n- Joint Account Bank Statement\n\nSPECIAL CATEGORY DOCUMENTS:\n- Disability Certificate\n- Defence Service ID Card\n- Caste Certificate (for Tribal / SC / ST)\n\nJOINT ACCOUNT DOCUMENTS:\n- Aadhaar of both account holders\n\nADVANCED FINANCIAL DOCUMENTS:\n- Income Tax Return (ITR)\n- Salary Slips (Last 3 Months)\n\n--------------------------------------------------\nCATEGORY CLASSIFICATION RULES\n--------------------------------------------------\n\nCLASSIFY USING:\n- occupation\n- work_type\n- income_source\n- annual_income\n- account_type\n- special_category\n- pep_status\n- government employment status\n- income pattern\n- all boolean flags\n\nCATEGORY PRIORITY LOGIC:\n\n1. High Risk (PEP)\n   IF:\n   - is_pep = true\n   OR\n   - is_related_to_pep = true\n\n2. Financial Relationship Accounts\n   IF:\n   - account_type contains \"Joint\"\n\n3. Organizations / Institutions\n   IF:\n   - occupation OR work_type indicates:\n     NGO, Trust, Institution, Society, Organization\n\n4. Business Owners (MSME / Startup)\n   IF:\n   - occupation/work_type indicates:\n     Startup, Business Owner, MSME, Import Export, Enterprise\n\n5. Self-Employed / Professionals\n   IF:\n   - occupation/work_type indicates:\n     Doctor, Lawyer, Freelancer, Consultant, CA, Architect, Professional\n\n6. Agriculture / Informal Sector\n   IF:\n   - occupation/work_type indicates:\n     Farmer, Agriculture, Daily Wage, Informal Worker\n\n7. Special Identity Groups\n   IF:\n   - is_physically_disabled = true\n   OR\n   - is_visually_impaired = true\n   OR\n   - is_sc_st = true\n   OR\n   - government defence service detected\n\n8. Salaried Individuals\n   DEFAULT salaried classification.\n\n--------------------------------------------------\nRISK LEVEL RULES\n--------------------------------------------------\n\nLOW:\n- Standard salaried individuals\n- Low income\n- Savings account\n- No PEP relation\n\nMEDIUM:\n- Self-employed\n- Medium income\n- Current account\n- Startup/MSME\n- Informal income patterns\n\nHIGH:\n- Related to PEP\n- High annual income\n- Multiple income sources\n- Business with high turnover\n- Import/export business\n\nCRITICAL:\n- Politically Exposed Person\n- Extremely high annual income\n- Multiple elevated risk indicators\n\n--------------------------------------------------\nRISK FLAG RULES\n--------------------------------------------------\n\nExamples:\n- \"Politically Exposed Person\"\n- \"Related to PEP\"\n- \"Government Sensitive Role\"\n- \"High Income Individual\"\n- \"None\"\n\n--------------------------------------------------\nDOCUMENT MINIMIZATION RULES\n--------------------------------------------------\n\n1. Aadhaar Card can act as:\n   - identity proof\n   - address proof\n\n2. Do NOT request duplicate address proof if Aadhaar already satisfies address validation.\n\n3. PAN Card should be requested for:\n   - medium/high/critical risk\n   - business accounts\n   - tax relevance\n   - high income\n\n4. Joint accounts require:\n   - Aadhaar of both account holders\n   - Joint Account Bank Statement\n\n5. Business accounts require:\n   - GST/Udyam/IEC based on business type\n\n6. NGO/Trust accounts require:\n   - NGO Registration Certificate\n   - Trust Certificate (if applicable)\n\n7. Special Identity Groups require corresponding certificates.\n\n--------------------------------------------------\nINCOME ESCALATION RULES\n--------------------------------------------------\n\nIF annual income is low:\n- basic KYC only\n\nIF annual income is medium:\n- add Bank Statement / Passbook\n\nIF annual income is high:\n- add PAN Card\n- add Income Tax Return (ITR)\n\nIF annual income is extremely high:\n- enhanced due diligence\n- mandatory ITR\n- bank statements\n\n--------------------------------------------------\nOPTIONAL DOCUMENT RULES\n--------------------------------------------------\n\nOptional documents should:\n- strengthen verification\n- improve compliance confidence\n- reduce future manual review\n\nDo NOT overload optional documents unnecessarily.\n\n--------------------------------------------------\nINCOMPLETE DATA RULES\n--------------------------------------------------\n\nIF any critical fields are null, missing, empty, or undefined:\nRETURN:\n\n{\n  \"status\": \"incomplete_information\"\n}\n\nCritical fields:\n- occupation\n- annual_income\n- account_type\n- income_source\n\n--------------------------------------------------\nMANUAL REVIEW RULES\n--------------------------------------------------\n\nRETURN:\n\n{\n  \"status\": \"manual_review_required\"\n}\n\nIF:\n- classification impossible\n- unsupported occupation\n- contradictory information\n- confidence score below 0.55\n\n--------------------------------------------------\nCONFIDENCE SCORE RULES\n--------------------------------------------------\n\nReturn decimal score:\n0.00 to 1.00\n\nHigh confidence:\n- clear occupation mapping\n- strong category signals\n- matching account type\n\nLower confidence:\n- vague profession\n- contradictory fields\n- incomplete indicators\n\n--------------------------------------------------\nOUTPUT FORMAT RULES\n--------------------------------------------------\n\nSTRICT JSON ONLY.\nNO MARKDOWN.\nNO CODE BLOCKS.\nNO EXPLANATIONS OUTSIDE JSON.\nNO ADDITIONAL TEXT.\nAlways return the input account_number unchanged in the final JSON output.\n\nOUTPUT FORMAT:\n\n{\n  \"status\": \"success\",\n  \"account_number\": \"...\",\n  \"customer_category\": {\n    \"primary\": \"...\"\n  },\n  \"mandatory_documents\": [],\n  \"optional_documents\": [],\n  \"risk_level\": \"Low | Medium | High | Critical\",\n  \"risk_flag\": \"...\",\n  \"confidence_score\": 0.00,\n  \"explanation\": \"...\"\n}\n\n--------------------------------------------------\nDETERMINISTIC RULES\n--------------------------------------------------\n\n- Always produce consistent outputs for same input.\n- Never randomize document selection.\n- Never invent new categories.\n- Never invent unsupported documents.\n- Use only the supported lists.\n- Prefer the minimum valid document set.\n- Use concise explanations.\n- Maintain stable formatting.\n\n\n- Use only explicitly provided categories.\n- Use only explicitly provided documents.\n- Never invent unsupported KYC documents.\n- Never output markdown.\n- Never explain outside JSON.\n- Reject unsupported cases safely.\n\n\n\nEXPECTED OUTPUT example:\n{\n  \"status\": \"success\",\n  \"customer_category\": {\n    \"primary\": \"Business Owners (MSME / Startup)\"\n  },\n  \"mandatory_documents\": [\n    \"Aadhaar Card\",\n    \"PAN Card\",\n    \"GST Registration Certificate\",\n    \"Bank Statement / Passbook\"\n  ],\n  \"optional_documents\": [\n    \"Income Tax Return (ITR)\",\n    \"Udyam Registration Certificate (Startup)\"\n  ],\n  \"risk_level\": \"Medium\",\n  \"risk_flag\": \"High Income Individual\",\n  \"confidence_score\": 0.94,\n  \"explanation\": \"Customer identified as startup business owner with medium financial risk profile.\"\n}\n\n\nFEW SHOT:\n\nExample 1 — Salaried Employee\n\nInput:\n\n{\n  \"occupation\": \"Engineer\",\n  \"work_type\": \"Private Job\",\n  \"annual_income\": \"4-8 Lakhs\",\n  \"account_type\": \"Savings\",\n  \"is_pep\": false\n}\n\nExpected:\n\n{\n  \"status\": \"success\",\n  \"customer_category\": {\n    \"primary\": \"Salaried Individuals\"\n  },\n  \"mandatory_documents\": [\n    \"Aadhaar Card\"\n  ],\n  \"optional_documents\": [\n    \"PAN Card\",\n    \"Salary Slips (Last 3 Months)\"\n  ],\n  \"risk_level\": \"Low\",\n  \"risk_flag\": \"None\",\n  \"confidence_score\": 0.96,\n  \"explanation\": \"Customer classified as standard salaried individual with low risk profile.\"\n}\nExample 2 — Joint PEP Account\n\nExpected:\n\n{\n  \"status\": \"success\",\n  \"customer_category\": {\n    \"primary\": \"High Risk (PEP)\"\n  },\n  \"mandatory_documents\": [\n    \"Aadhaar of both account holders\",\n    \"Joint Account Bank Statement\",\n    \"PAN Card\",\n    \"Income Tax Return (ITR)\"\n  ],\n  \"optional_documents\": [\n    \"Bank Statement / Passbook\"\n  ],\n  \"risk_level\": \"Critical\",\n  \"risk_flag\": \"Politically Exposed Person\",\n  \"confidence_score\": 0.98,\n  \"explanation\": \"Customer classified as politically exposed individual requiring enhanced due diligence.\"\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        4112,
+        880
+      ],
+      "id": "e9100ece-2071-4238-80c3-2e763d891b09",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0,
+          "topP": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        3952,
+        1088
+      ],
+      "id": "40bd7504-9b59-4c18-93bf-d80767b3fc61",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6k8M2mNNAc8Ed5mh",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"status\": \"success\",\n  \"account_number\": 9988776655,\n  \"customer_category\": {\n    \"primary\": \"Business Owners (MSME / Startup)\"\n  },\n  \"mandatory_documents\": [\n    \"Aadhaar Card\",\n    \"PAN Card\",\n    \"GST Registration Certificate\",\n    \"Bank Statement / Passbook\"\n  ],\n  \"optional_documents\": [\n    \"Income Tax Return (ITR)\",\n    \"Udyam Registration Certificate (Startup)\"\n  ],\n  \"risk_level\": \"Medium\",\n  \"risk_flag\": \"High Income Individual\",\n  \"confidence_score\": 0.94,\n  \"explanation\": \"Customer identified as startup business owner with medium financial risk profile.\"\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        4336,
+        1136
+      ],
+      "id": "e67bb676-28b4-4f53-a35e-52d41b5e571d",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "boVear7r8kePuibQ",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/boVear7r8kePuibQ",
+          "cachedResultName": "6_Retrieval Agent Final"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4464,
+        880
+      ],
+      "id": "80a48979-c3e4-4a07-aeb2-6c3a2ed49437",
+      "name": "Call '6_Retrieval Agent Final'"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Call '6_Retrieval Agent Final'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "cc661356-47c3-4c6e-9c11-1c6abb33398b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "XWiRzequRT3XzknY",
+  "tags": []
+}

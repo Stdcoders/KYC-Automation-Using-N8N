@@ -1,0 +1,617 @@
+{
+  "name": "1_KYC_Initiate_Final",
+  "nodes": [
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $('Set Acc No').item.json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "KYC_MAKER"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "KYC process initiated"
+            },
+            {
+              "fieldId": "timestamp",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{ $json.insight ?? \"No insight\" }}"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "={{ $json.payload ?? \"No Payload\" }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1712,
+        768
+      ],
+      "id": "517bf95b-ca1a-42c9-9fbc-e77a6f1a0260",
+      "name": "Create Log in Agent Logs1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ce2ce733-e6fb-45d0-b42b-fc2a403b607f",
+              "name": "account_number",
+              "value": "={{ $json.query.account_number }}",
+              "type": "string"
+            },
+            {
+              "id": "988abac9-4dba-46d6-a79f-d833d005236f",
+              "name": "initiated_at",
+              "value": "={{ new Date().toISOString() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -2192,
+        768
+      ],
+      "id": "c6062c0c-f649-4542-94be-97329f00002a",
+      "name": "Set Acc No"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "Account",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.account_number }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1952,
+        768
+      ],
+      "id": "c5df4137-2df8-4315-a37a-3aae93e179e9",
+      "name": "Get Acc No from Account",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "path": "kyc/initiate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -2432,
+        768
+      ],
+      "id": "7fc293f9-f007-4078-95af-0fe3aa5aed9a",
+      "name": "KYC Initiate",
+      "webhookId": "c6565ed6-5dc8-44a5-b80c-bef9670b7434"
+    },
+    {
+      "parameters": {
+        "path": "kyc/start",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2432,
+        496
+      ],
+      "id": "7df16a85-5781-495d-8b90-fe0d831bef3e",
+      "name": "Webhook",
+      "webhookId": "0ff8800d-aa8d-4b7c-8246-e267e0b03254"
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = `\n<!DOCTYPE html>\n<html>\n\n<head>\n\n  <title>KYC Initiation</title>\n\n  <style>\n\n    body {\n      font-family: Arial;\n      background: #f4f7fb;\n      display:flex;\n      justify-content:center;\n      align-items:center;\n      height:100vh;\n    }\n\n    .container {\n      background:white;\n      padding:35px;\n      width:420px;\n      border-radius:14px;\n      box-shadow:0 2px 12px rgba(0,0,0,0.1);\n    }\n\n    h1 {\n      text-align:center;\n    }\n\n    p {\n      text-align:center;\n      color:#666;\n      margin-bottom:25px;\n    }\n\n    input {\n      width:100%;\n      padding:14px;\n      border:1px solid #ccc;\n      border-radius:8px;\n      box-sizing:border-box;\n    }\n\n    button {\n      margin-top:20px;\n      width:100%;\n      padding:14px;\n      border:none;\n      background:#2563eb;\n      color:white;\n      border-radius:8px;\n      font-size:16px;\n      cursor:pointer;\n    }\n\n    .loading {\n      display:flex;\n      flex-direction:column;\n      justify-content:center;\n      align-items:center;\n      height:100vh;\n      font-family:Arial;\n    }\n\n    .spinner {\n      width:60px;\n      height:60px;\n      border:6px solid #ddd;\n      border-top:6px solid #2563eb;\n      border-radius:50%;\n      animation:spin 1s linear infinite;\n    }\n\n    @keyframes spin {\n      100% {\n        transform:rotate(360deg);\n      }\n    }\n\n  </style>\n\n</head>\n\n<body>\n\n<div class=\"container\">\n\n  <h1>KYC Initiation</h1>\n\n  <p>\n    Enter your account number\n  </p>\n\n  <form id=\"kycForm\">\n\n    <input\n      type=\"number\"\n      name=\"account_number\"\n      placeholder=\"Enter Account Number\"\n      required\n    >\n\n    <button type=\"submit\">\n      Start KYC\n    </button>\n\n  </form>\n\n</div>\n\n<script>\n\nconst form = document.getElementById('kycForm');\n\nform.addEventListener('submit', function(e) {\n\n  e.preventDefault();\n\n  // Show loading screen\n  document.body.innerHTML =\n    '<div class=\"loading\">' +\n      '<div class=\"spinner\"></div>' +\n      '<h2 style=\"margin-top:30px;\">Verifying account...</h2>' +\n      '<p style=\"color:#666;\">Please wait while we retrieve your account details.</p>' +\n    '</div>';\n\n  // Get account number from form\n  const accountNumber =\n    form.account_number.value;\n\n  // Automatically trigger KYC Initiate webhook\n  window.location.href =\n    'http://localhost:5678/webhook/kyc/initiate?account_number='\n    + accountNumber;\n\n});\n\n</script>\n\n</body>\n</html>\n`;\n\nreturn [\n  {\n    json:{\n      html\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2224,
+        496
+      ],
+      "id": "04eeaadf-71e3-44ac-8e57-4fe841f6fb16",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -2032,
+        496
+      ],
+      "id": "cef3828b-465a-4b72-9f23-766239e93132",
+      "name": "Respond to Webhook2"
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_process_registry",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $('Set Acc No').item.json.account_number }}"
+            },
+            {
+              "fieldId": "current_status",
+              "fieldValue": "=ACCOUNT_VERIFIED"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "=KYC_MAKER"
+            },
+            {
+              "fieldId": "created_at",
+              "fieldValue": "={{ $json.created_at }}"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ $json.created_at }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        928
+      ],
+      "id": "0bf4d4c3-f0a8-49d4-a4c0-7df9cb99f300",
+      "name": "Create Entry Process Registry",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "426129ca-ecb2-4902-abad-18ed13375215",
+              "leftValue": "={{ $json.account_number }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -912,
+        768
+      ],
+      "id": "1c43e883-5bf1-4282-8e20-708c60913381",
+      "name": "Acc Exists"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kyc_process_registry",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "condition": "eq",
+              "keyValue": "={{ $json.account_number }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "current_status",
+              "fieldValue": "=ACCOUNT_VERIFIED"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "=KYC_MAKER"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ $json.created_at }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        688
+      ],
+      "id": "4897396b-c97d-4811-8aaa-ae10b2a9a342",
+      "name": "Update Process Registry1",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "KYC_MAKER"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "Account validation successful"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "={\n\"process_id\" :{{ $json.process_id }}\n}"
+            },
+            {
+              "fieldId": "timestamp",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{ $json.insight ?? \"No insight\" }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -192,
+        784
+      ],
+      "id": "68252fed-d1a3-4d2a-9f02-12b8c18c0bc4",
+      "name": "Create Log in Agent Logs2",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kyc_process_registry",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.account_number }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        768
+      ],
+      "id": "8aa02a05-83d1-4a3c-8758-86905a2dd495",
+      "name": "Get all Accounts1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2dd45d5b-a93b-431d-b8e6-6b478d96ee89",
+              "leftValue": "={{ $json.account_number }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "8dadf7c4-f2f6-43b0-9356-1446a58937d2",
+              "leftValue": "={{ $json.account_number }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1360,
+        896
+      ],
+      "id": "34619c93-b89f-484d-8440-7580cf57bdae",
+      "name": "Valid Acc No1"
+    },
+    {
+      "parameters": {
+        "respondWith": "redirect",
+        "redirectURL": "=http://localhost:5678/webhook/kyc/upload-form?account_number={{ $json.account_number }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        32,
+        784
+      ],
+      "id": "150ac004-daa2-4187-894f-8eb50919ac75",
+      "name": "Respond to Webhook5"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{\n{\n  status: \"error\",\n  message: \"Account not found\"\n}\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -944,
+        1152
+      ],
+      "id": "5545d408-b7e4-4552-9d88-16b4d2c8c53b",
+      "name": "Respond to Webhook4"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Create Log in Agent Logs1": {
+      "main": [
+        [
+          {
+            "node": "Valid Acc No1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Acc No": {
+      "main": [
+        [
+          {
+            "node": "Get Acc No from Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Acc No from Account": {
+      "main": [
+        [
+          {
+            "node": "Create Log in Agent Logs1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KYC Initiate": {
+      "main": [
+        [
+          {
+            "node": "Set Acc No",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Entry Process Registry": {
+      "main": [
+        [
+          {
+            "node": "Create Log in Agent Logs2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acc Exists": {
+      "main": [
+        [
+          {
+            "node": "Update Process Registry1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Entry Process Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Process Registry1": {
+      "main": [
+        [
+          {
+            "node": "Create Log in Agent Logs2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Log in Agent Logs2": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get all Accounts1": {
+      "main": [
+        [
+          {
+            "node": "Acc Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Acc No1": {
+      "main": [
+        [
+          {
+            "node": "Get all Accounts1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "4e63f112-b6c6-4bc0-bd25-a4340975ac5d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "WVWHMuQeYLzZElVf",
+  "tags": []
+}

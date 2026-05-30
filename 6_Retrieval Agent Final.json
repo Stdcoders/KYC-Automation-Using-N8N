@@ -1,0 +1,1379 @@
+{
+  "name": "6_Retrieval Agent Final",
+  "nodes": [
+    {
+      "parameters": {
+        "tableId": "kyc_documents",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "document_type",
+              "fieldValue": "={{ $json.document_type }}"
+            },
+            {
+              "fieldId": "doc_hash",
+              "fieldValue": "={{ $json.doc_hash }}"
+            },
+            {
+              "fieldId": "ocr_extracted_data",
+              "fieldValue": "={{ JSON.stringify($json.ocr_extracted_data) }}"
+            },
+            {
+              "fieldId": "verification_status",
+              "fieldValue": "={{ $json.verification_status }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2464,
+        -208
+      ],
+      "id": "5becf07e-d6ea-4315-8eb5-a23d734304b6",
+      "name": "Store Doc hash",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\nconst item = $input.all()[0]; // Only one incoming item\n\nif (!item.binary) {\n  throw new Error('No binary files received');\n}\n\nconst accountNumber = item.json.body?.account_number || item.json.account_number || null;\n\n// Get the doc list from the DB node\nconst mandatoryDocs = $('Get Doc List from Db').first().json.insight_summary || [];\nlet normalizedDocs = [];\nif (Array.isArray(mandatoryDocs)) {\n  normalizedDocs = mandatoryDocs;\n} else if (typeof mandatoryDocs === 'string') {\n  normalizedDocs = mandatoryDocs.split(',').map(d => d.trim()).filter(Boolean);\n}\n\nfunction normalizeExpectedType(docName = '') {\n  const lower = docName.toLowerCase();\n  if (lower.includes('aadhaar') || lower.includes('aadhar')) return 'AADHAAR';\n  if (lower.includes('pan')) return 'PAN';\n  if (lower.includes('gst')) return 'GST';\n  if (lower.includes('bank')) return 'BANK_STATEMENT';\n  if (lower.includes('itr')) return 'INCOME_TAX_RETURN';\n  return 'OTHER';\n}\n\nconst binaryKeys = Object.keys(item.binary).filter(key => key.startsWith('doc_data'));\nbinaryKeys.sort();\n\nif (\n  binaryKeys.length === 0\n) {\n  throw new Error(\n    'No documents uploaded'\n  );\n}\n\nfor (let i = 0; i < binaryKeys.length; i++) {\n  const key = binaryKeys[i];\n  const binaryData = item.binary[key];\n  if (!binaryData) continue;\n\n  // ✅ FIX: Use item index 0 (only one input item) and the correct binary property name\n\n  const mimeType = binaryData.mimeType || 'image/jpeg';\n\n  const retryExpected =\nitem.json.body?.[`expected_type${i}`];\n\n  const expectedLabel =\nretryExpected ||\nnormalizedDocs[i] ||\n'OTHER';\n\n  results.push({\n    json: {\n      account_number: accountNumber,\n      uploaded_slot: key,\n      expected_type: normalizeExpectedType(expectedLabel),\n      expected_label: expectedLabel,\n      doc_index: i,\n      // doc_base64: base64Image,\n      doc_mime_type: mimeType\n    },\n    binary: {\n      document: { ...binaryData }  // keep binary for downstream if needed\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -128
+      ],
+      "id": "e9ca5c20-aab5-4a84-a883-e64d3fd3feef",
+      "name": "Document Splitter",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item;\n\nconst document_hash = item.json.document_hash;\n\nif (!item.binary?.document) {\n  throw new Error('Binary document missing');\n}\n\nconst binaryPropertyName = 'document';\n\nconst buffer = await this.helpers.getBinaryDataBuffer(\n  $itemIndex,\n  binaryPropertyName\n);\n\nconst base64Data = buffer.toString('base64');\nconst mimeType =\n  item.binary.document.mimeType ||\n  'application/octet-stream';\n// const mimeType = item.binary.document.mimeType || 'image/jpeg';\nreturn {\n  json: {\n    account_number: item.json.account_number,\n    expected_type:  item.json.expected_type,\n    uploaded_slot: item.json.uploaded_slot,\n    doc_index: item.json.doc_index,\n\n    // ★ Store base64 in json so it survives the HTTP Request node\n    doc_hash: document_hash,\n    doc_mime_type: mimeType,\n\n    contents: [\n      {\n        parts: [\n          {\n            text: `You are an KYC OCR and document classification system.\n\nAnalyze this uploaded document.\n\nTasks:\n1. Identify document type\n2. Extract details\n3. Check visual quality\n4. Detect if wrong document uploaded in wrong slot\n5.For PDFs, analyze all visible pages.\n\nAllowed document types:\nAADHAAR\nPAN\nGST\nBANK_STATEMENT\nOTHER\n\nExpected document: ${item.json.expected_type}\n\nReturn ONLY valid JSON in this exact structure:\n{\n  \"document_type\": \"AADHAAR|PAN|GST|BANK_STATEMENT|INCOME_TAX_RETURN|OTHER\",\n  \"extracted_details\": {},\n  \"visual_quality\": { \"is_readable\": true, \"issues\": [] },\n  \"confidence\": 0.95\n}`\n          },\n          {\n            inline_data: {\n              mime_type: mimeType,\n              data: base64Data\n            }\n          }\n        ]\n      }\n    ],\n\n    generationConfig: {\n      thinkingConfig: { thinkingBudget: 0 }\n    }\n  }\n  // No binary forwarded — it's gone after HTTP Request anyway.\n  // base64 is safely stored in json.doc_base64 above.\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        -112
+      ],
+      "id": "7c851e14-a696-45c4-868c-5353058c0f65",
+      "name": "Prepare Gemini Payload",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaSyBvH7w1bNReFtYqqoweDwIc941aqm38BLs",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "contents",
+              "value": "={{ $json.contents }}"
+            },
+            {
+              "name": "generationConfig",
+              "value": "={{ $json.generationConfig }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1344,
+        -112
+      ],
+      "id": "71ea392d-a0de-44a2-a6fe-c0307293e247",
+      "name": "HTTP Request",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const index = $itemIndex;\n\nconst prepared =\n  $('Prepare Gemini Payload')\n    .all()[index].json;\n\nconst gemini = $input.item;\n\nlet raw = '';\n\ntry {\n  raw =\n    gemini.json.candidates[0]\n      .content.parts[0].text;\n} catch (e) {\n\n  return {\n    json: {\n      account_number: prepared.account_number,\n      expected_type: prepared.expected_type,\n      uploaded_slot: prepared.uploaded_slot,\n      doc_index: prepared.doc_index,\n      doc_hash: prepared.doc_hash,\n      doc_mime_type: prepared.doc_mime_type,\n\n      parse_error: true,\n      error: 'Gemini response missing'\n    }\n  };\n}\n\nconst cleaned =\n  raw.replace(/```json/g, '')\n     .replace(/```/g, '')\n     .trim();\n\ntry {\n\n  const parsed = JSON.parse(cleaned);\n\n  // -----------------------------------\n  // Ensure object exists\n  // -----------------------------------\n\n  if (!parsed.extracted_details) {\n    parsed.extracted_details = {};\n  }\n\n  // -----------------------------------\n  // PAN handling\n  // -----------------------------------\n\n  const panRaw =\n    String(\n      parsed.extracted_details.pan ||\n      parsed.extracted_details.pan_number ||\n      ''\n    )\n    .replace(/\\s/g, '')\n    .toUpperCase();\n\n  if (panRaw) {\n\n    parsed.extracted_details.pan_last4 =\n      panRaw.slice(-4);\n\n    parsed.extracted_details.pan_masked =\n      'XXXXXX' + panRaw.slice(-4);\n\n    // remove raw PAN\n    delete parsed.extracted_details.pan;\n    delete parsed.extracted_details.pan_number;\n  }\n\n  // -----------------------------------\n  // Aadhaar handling\n  // -----------------------------------\n\n  const aadhaarRaw =\n    String(\n      parsed.extracted_details.aadhaar_number ||\n      parsed.extracted_details.id_number ||\n      ''\n    )\n    .replace(/\\D/g, '');\n\n  if (aadhaarRaw) {\n\n    parsed.extracted_details.aadhaar_last4 =\n      aadhaarRaw.slice(-4);\n\n    parsed.extracted_details.aadhaar_masked =\n      'XXXXXXXX' + aadhaarRaw.slice(-4);\n\n    // remove raw Aadhaar\n    delete parsed.extracted_details.aadhaar_number;\n    delete parsed.extracted_details.id_number;\n  }\n\n  return {\n    json: {\n\n      account_number:\n        prepared.account_number,\n\n      expected_type:\n        prepared.expected_type,\n\n      uploaded_slot:\n        prepared.uploaded_slot,\n\n      doc_index:\n        prepared.doc_index,\n\n      doc_hash:\n        prepared.doc_hash,\n\n      doc_mime_type:\n        prepared.doc_mime_type,\n\n      parse_error: false,\n\n      ai_result: parsed\n    }\n  };\n\n} catch (e) {\n\n  return {\n    json: {\n      account_number:\n        prepared.account_number,\n\n      expected_type:\n        prepared.expected_type,\n\n      uploaded_slot:\n        prepared.uploaded_slot,\n\n      doc_index:\n        prepared.doc_index,\n\n      doc_hash:\n        prepared.doc_hash,\n\n      doc_mime_type:\n        prepared.doc_mime_type,\n\n      parse_error: true,\n\n      error:\n        'JSON parse error: ' + e.message,\n\n      raw_output: cleaned\n    }\n  };\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -208
+      ],
+      "id": "78917df9-a88f-4dfc-abc2-f413c4af977e",
+      "name": "Parse Gemini JSON"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item;\n\n// ★ Passthrough for service errors — skip validation entirely\nif (item.json.error_type === 'AI_SERVICE_UNAVAILABLE') {\n  return {\n    json: {\n      account_number:      item.json.account_number,\n      expected_type:       item.json.expected_type,\n      uploaded_slot:       item.json.uploaded_slot,\n      doc_index:           item.json.doc_index,\n      document_type:       'UNKNOWN',\n      verification_status: 'ERROR',\n      rejection_reasons:   [`AI service unavailable: ${item.json.error}`],\n      ocr_extracted_data:  JSON.stringify({}),\n      doc_hash:            item.json.doc_hash || ''\n    }\n  };\n}\n\nconst ai = item.json.ai_result || {};\n\nconst classifiedAs  = ai.document_type || 'UNKNOWN';\nconst expectedType  = item.json.expected_type || '';\nconst rejectionReasons = [];\n\n// Slot matching\nconst slotMatch = classifiedAs === expectedType;\nif (!slotMatch) {\n  rejectionReasons.push(`Expected ${expectedType} but got ${classifiedAs}`);\n}\n\n// Privacy: mask Aadhaar\nlet extractedData = { ...(ai.extracted_details || {}) };\nif (expectedType === 'AADHAAR' || classifiedAs === 'AADHAAR') {\n  extractedData.id_number = '[Aadhaar Redacted]';\n  delete extractedData.aadhaar_number;\n}\n\nconst verificationStatus = slotMatch ? 'VERIFIED' : 'REJECTED';\n\n// ★ Use base64 carried through json — no binary access needed\nconst hash = item.json.doc_hash || '';\n\nif (!hash) {\n  rejectionReasons.push('Internal: doc_hash missing — check Prepare Gemini Payload node');\n}\n\nreturn {\n  json: {\n    account_number:      item.json.account_number,\n    document_type:       classifiedAs,\n    expected_type:       expectedType,\n    uploaded_slot:       item.json.uploaded_slot,\n    doc_index:           item.json.doc_index,\n    verification_status: verificationStatus,\n    rejection_reasons:   rejectionReasons,\n    ocr_extracted_data:  JSON.stringify(extractedData),\n    doc_hash:            hash    // ★ correct per-document base64\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        -112
+      ],
+      "id": "36c74455-36d0-44d1-88a3-a3c592a07312",
+      "name": "Validation Engine"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst seenHashes = new Set();\n\nfor (const item of items) {\n\n  if (!item.json.rejection_reasons) {\n    item.json.rejection_reasons = [];\n  }\n\n  // IMPORTANT:\n  // Skip duplicate checks for ERROR documents\n  if (item.json.verification_status === 'ERROR') {\n    continue;\n  }\n\n  const hash = item.json.doc_hash;\n\n  if (!hash) {\n    continue;\n  }\n\n  if (seenHashes.has(hash)) {\n\n    item.json.verification_status = 'REJECTED';\n\n    item.json.rejection_reasons.push(\n      'Duplicate document uploaded'\n    );\n  }\n\n  seenHashes.add(hash);\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        -112
+      ],
+      "id": "af7fbdb4-d7bb-4a2e-9687-855b7bcfa222",
+      "name": "Cross Document Validator"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst rejected = items.filter(\n  i => i.json.verification_status === 'REJECTED'\n);\n\nconst verified = items.filter(\n  i => i.json.verification_status === 'VERIFIED'\n);\n\nconst serviceErrors = items.filter(\n  i => i.json.verification_status === 'ERROR'\n);\n\nconst rejectedCount = rejected.length;\nconst verifiedCount = verified.length;\nconst errorCount = serviceErrors.length;\n\nconst hasErrors = errorCount > 0;\nconst hasRejected = rejectedCount > 0;\n\nlet status = 'VERIFIED';\nlet canRetry = false;\nlet instruction = 'All documents verified successfully.';\n\n// CASE 1 → Infrastructure/System failure\nif (hasErrors) {\n\n  status = 'TEMPORARY_FAILURE';\n\n  canRetry = false;\n\n  instruction =\n    'AI verification service temporarily unavailable.';\n}\n\n// CASE 2 → User uploaded wrong documents\nelse if (hasRejected) {\n\n  status = 'REJECTED';\n\n  canRetry = true;\n\n  instruction =\n    'Some documents failed verification. Re-upload required.';\n}\n\nreturn [{\n  json: {\n\n    status,\n\n    all_verified:\n      !hasRejected &&\n      !hasErrors,\n\n    total_docs: items.length,\n\n    verified_count: verifiedCount,\n\n    rejected_count: rejectedCount,\n\n    error_count: errorCount,\n\n    can_retry: canRetry,\n\n    instruction,\n\n    rejected_docs: rejected.map(r => ({\n      slot: r.json.uploaded_slot,\n      expected_type: r.json.expected_type,\n      document_type: r.json.document_type,\n      reasons: r.json.rejection_reasons || []\n    })),\n\n    error_docs: serviceErrors.map(e => ({\n      slot: e.json.uploaded_slot,\n      expected_type: e.json.expected_type,\n      reasons: e.json.rejection_reasons || []\n    })),\n\n    documents: items.map(i => ({\n      uploaded_slot: i.json.uploaded_slot,\n      expected_type: i.json.expected_type,\n      document_type: i.json.document_type,\n      verification_status: i.json.verification_status,\n      rejection_reasons:\n        i.json.rejection_reasons || [],\n      ocr_extracted_data:\n        i.json.ocr_extracted_data\n    }))\n\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        -112
+      ],
+      "id": "a700545a-b121-40e5-84e7-4ace57dd6e27",
+      "name": "Final Decision"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0960c8ce-86cd-4c02-bc03-fb002961dbe5",
+              "leftValue": "={{ $json.verification_status }}",
+              "rightValue": "VERIFIED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2240,
+        -112
+      ],
+      "id": "be54854d-bbac-486a-bf51-dc0511e1531b",
+      "name": "IF Valid Document"
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{$json.account_number}}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "RETRIEVAL AGENT"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "Document validation failed"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{ $json.verification_status + ': ' + ($json.rejection_reasons || []).join(', ') }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2464,
+        -16
+      ],
+      "id": "d2bcf4b4-c5b3-471e-9cb1-54329ae4fb0d",
+      "name": "Error Audit",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kyc_process_registry",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "condition": "eq",
+              "keyValue": "={{ $('Webhook3').item.json.body.account_number }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "current_status",
+              "fieldValue": "DOC_COLLECTION_DONE"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "RETRIEVAL_AGENT_DONE"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ $now }}"
+            },
+            {
+              "fieldId": "is_flagged",
+              "fieldValue": "={{ $('Final Decision').first().json.error_count > 0 || $('Final Decision').first().json.rejected_count > 0 }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        4032,
+        -304
+      ],
+      "id": "f442d540-1adc-43fe-afe8-ce7442815a85",
+      "name": "Update Process Registry1",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "Classification - Retrieval Agent"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "Documents collected and verified"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{\n  JSON.stringify(\n    $('Final Decision').first().json.documents.map(d => ({\n      slot: d.uploaded_slot,\n      expected: d.expected_type,\n      got: d.document_type,\n      status: d.verification_status,\n      reasons: d.rejection_reasons\n    }))\n  )\n}}"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "={{ JSON.stringify($('Final Decision').first().json) }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        4256,
+        -304
+      ],
+      "id": "5ada7ea3-dfca-4218-9f47-4b03db50b1d9",
+      "name": "Audit Logging1",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kyc_agent_logs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.body.account_number }}"
+            },
+            {
+              "keyName": "agent_name",
+              "keyValue": "Retrieval Agent"
+            },
+            {
+              "keyName": "action_taken",
+              "keyValue": "Storing Required Doc list"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        -176
+      ],
+      "id": "5cfd6e77-11b5-4ac1-b813-2fa48fb69233",
+      "name": "Get Doc List from Db",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -32,
+        -96
+      ],
+      "id": "79055942-eb91-41a6-99d7-cec4abb74300",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2912,
+        -112
+      ],
+      "id": "cedf0244-fab0-4baa-b9fc-475ad77c9208",
+      "name": "Merge2"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Handle Gemini Error node (mode: runOnceForEachItem)\nconst index = $itemIndex;\nconst prepared = $('Prepare Gemini Payload').all()[index].json;\nconst errorMsg = $input.item.json.error?.message\n  || $input.item.json.message\n  || 'Gemini service unavailable';\n\nreturn {\n  json: {\n    account_number:      prepared.account_number,\n    expected_type:       prepared.expected_type,\n    uploaded_slot:       prepared.uploaded_slot,\n    doc_index:           prepared.doc_index,\n    doc_base64:          prepared.doc_base64,\n    parse_error:         true,\n    error_type:          'AI_SERVICE_UNAVAILABLE',\n    error:               errorMsg,\n    ai_result:           null\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -16
+      ],
+      "id": "8905e265-5338-40d4-bac1-72dc5e805a02",
+      "name": "Handle Gemini Error"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Reach back to get the original validation data, not the Supabase response\nconst index = $itemIndex;\nconst original = $('Validation Engine').itemMatching(index).json;\n\nreturn { json: original };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        -208
+      ],
+      "id": "5b229931-d235-4154-bb2a-3de4d7a60b8a",
+      "name": "Pass Through After Store"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const index = $itemIndex;\n\nconst original = $('Validation Engine').itemMatching(index).json;\n\nreturn {\n  json: original\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        -16
+      ],
+      "id": "0ef9e128-d59e-4f85-974e-4ee11a57fd5b",
+      "name": "Pass Through After Error Audit"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kyc_process_registry",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "condition": "eq",
+              "keyValue": "={{ $json.output.account_number }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "customer_segment",
+              "fieldValue": "={{ $json.output.customer_category.primary }}"
+            },
+            {
+              "fieldId": "risk_score",
+              "fieldValue": "={{ {\"Low\": 10, \"Medium\": 30, \"High\": 50}[$json.risk_level] || 0 }}   "
+            },
+            {
+              "fieldId": "current_status",
+              "fieldValue": "PENDING_UPLOAD"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "FORM_GENERATION"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        64
+      ],
+      "id": "3b5478a2-40be-4c58-9982-c40bbb7b7fe6",
+      "name": "Initialize Process Registry1",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -688,
+        528
+      ],
+      "id": "2efc7d38-2781-4001-bc35-1726d2b86bc4",
+      "name": "Respond to Webhook3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.insight_summary;\n\nconst docs = Array.isArray(raw)\n  ? raw.map(d => d.trim()).filter(Boolean)\n  : (raw || '').split(',').map(d => d.trim()).filter(Boolean);\n\nif (!$input.first().json.insight_summary) {\n  return [\n    {\n      json: {\n        html: `\n<!DOCTYPE html>\n<html>\n<head>\n  <title>KYC Error</title>\n\n  <style>\n\n    body{\n      margin:0;\n      padding:0;\n      background:#f4f7fb;\n      font-family:Arial,sans-serif;\n      display:flex;\n      justify-content:center;\n      align-items:center;\n      height:100vh;\n    }\n\n    .card{\n      background:white;\n      padding:40px;\n      border-radius:18px;\n      box-shadow:0 10px 30px rgba(0,0,0,0.08);\n      text-align:center;\n      width:420px;\n    }\n\n    h2{\n      color:#dc2626;\n      margin-bottom:12px;\n    }\n\n    p{\n      color:#666;\n      line-height:1.5;\n    }\n\n  </style>\n</head>\n\n<body>\n\n  <div class=\"card\">\n    <h2>Unable to Continue</h2>\n    <p>\n      Account not found or required document list is unavailable.\n    </p>\n  </div>\n\n</body>\n</html>\n`\n      }\n    }\n  ];\n}\n\nconst accountNum = $input.first().json.account_number;\n\nconst uploadUrl = `http://localhost:5678/webhook/ai_scan`;\n\nconst formFields = docs.map((doc, i) => `\n  <div class=\"field-group\">\n\n    <label>${doc}</label>\n\n    <div class=\"upload-box\">\n\n      <input\n        type=\"file\"\n        name=\"doc_data${i}\"\n        accept=\".pdf,.jpg,.jpeg,.png\"\n        required\n      >\n\n    </div>\n\n  </div>\n`).join('');\n\nreturn {\n  html: `\n<!DOCTYPE html>\n<html>\n\n<head>\n\n  <title>Smart KYC Upload</title>\n\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\n  <style>\n\n    *{\n      box-sizing:border-box;\n    }\n\n    body{\n      margin:0;\n      padding:0;\n      background:#f4f7fb;\n      font-family:Arial,sans-serif;\n      color:#111827;\n    }\n\n    .wrapper{\n      min-height:100vh;\n      display:flex;\n      justify-content:center;\n      align-items:center;\n      padding:40px 20px;\n    }\n\n    .container{\n      width:100%;\n      max-width:760px;\n      background:white;\n      border-radius:22px;\n      padding:40px;\n      box-shadow:0 12px 40px rgba(0,0,0,0.08);\n    }\n\n    .logo{\n      width:64px;\n      height:64px;\n      border-radius:16px;\n      background:#2563eb;\n      color:white;\n      display:flex;\n      justify-content:center;\n      align-items:center;\n      font-size:28px;\n      font-weight:bold;\n      margin:auto;\n      margin-bottom:20px;\n    }\n\n    h2{\n      text-align:center;\n      margin:0;\n      font-size:32px;\n      margin-bottom:10px;\n    }\n\n    .subtitle{\n      text-align:center;\n      color:#6b7280;\n      margin-bottom:35px;\n      line-height:1.6;\n    }\n\n    .field-group{\n      margin-bottom:24px;\n    }\n\n    label{\n      display:block;\n      margin-bottom:10px;\n      font-weight:600;\n      font-size:15px;\n    }\n\n    .upload-box{\n      border:2px dashed #cbd5e1;\n      border-radius:14px;\n      padding:22px;\n      background:#f8fafc;\n      transition:0.3s;\n    }\n\n    .upload-box:hover{\n      border-color:#2563eb;\n      background:#eff6ff;\n    }\n\n    input[type=\"file\"]{\n      width:100%;\n      font-size:14px;\n      cursor:pointer;\n    }\n\n    .info-box{\n      margin-top:30px;\n      background:#eff6ff;\n      border-left:5px solid #2563eb;\n      padding:18px;\n      border-radius:12px;\n      color:#1e3a8a;\n      font-size:14px;\n      line-height:1.6;\n    }\n\n    button{\n      width:100%;\n      margin-top:35px;\n      padding:16px;\n      border:none;\n      border-radius:14px;\n      background:#2563eb;\n      color:white;\n      font-size:16px;\n      font-weight:bold;\n      cursor:pointer;\n      transition:0.3s;\n    }\n\n    button:hover{\n      background:#1d4ed8;\n      transform:translateY(-1px);\n    }\n\n    .loading-screen{\n      position:fixed;\n      inset:0;\n      background:white;\n      display:none;\n      flex-direction:column;\n      justify-content:center;\n      align-items:center;\n      z-index:9999;\n    }\n\n    .spinner{\n      width:72px;\n      height:72px;\n      border:7px solid #dbeafe;\n      border-top:7px solid #2563eb;\n      border-radius:50%;\n      animation:spin 1s linear infinite;\n    }\n\n    .loading-title{\n      margin-top:28px;\n      font-size:24px;\n      font-weight:bold;\n      color:#111827;\n    }\n\n    .loading-subtitle{\n      margin-top:12px;\n      color:#6b7280;\n      text-align:center;\n      max-width:420px;\n      line-height:1.6;\n    }\n\n    @keyframes spin{\n      100%{\n        transform:rotate(360deg);\n      }\n    }\n\n    @media(max-width:768px){\n\n      .container{\n        padding:28px;\n      }\n\n      h2{\n        font-size:26px;\n      }\n\n    }\n\n  </style>\n\n</head>\n\n<body>\n\n<div class=\"wrapper\">\n\n  <div class=\"container\">\n\n    <div class=\"logo\">\n      K\n    </div>\n\n    <h2>KYC Document Upload</h2>\n\n    <div class=\"subtitle\">\n      Upload the required documents securely to continue your KYC verification process.\n    </div>\n\n    <form\n      id=\"kycForm\"\n      action=\"${uploadUrl}\"\n      method=\"POST\"\n      enctype=\"multipart/form-data\"\n    >\n\n      <input\n        type=\"hidden\"\n        name=\"account_number\"\n        value=\"${accountNum}\"\n      >\n\n      ${formFields}\n\n      <div class=\"info-box\">\n        Supported formats: PDF, JPG, JPEG, PNG.<br>\n        Please ensure documents are clear, valid, and readable.\n      </div>\n\n      <button type=\"submit\">\n        Submit Documents\n      </button>\n\n    </form>\n\n  </div>\n\n</div>\n\n<div class=\"loading-screen\" id=\"loadingScreen\">\n\n  <div class=\"spinner\"></div>\n\n  <div class=\"loading-title\">\n    Processing Documents...\n  </div>\n\n  <div class=\"loading-subtitle\">\n    Our AI verification engine is securely analyzing your uploaded documents.\n    Please wait while we complete the KYC validation process.\n  </div>\n\n</div>\n\n<script>\n\n  const form =\n    document.getElementById('kycForm');\n\n  const loadingScreen =\n    document.getElementById('loadingScreen');\n\n  form.addEventListener('submit', () => {\n\n    loadingScreen.style.display = 'flex';\n\n  });\n\n</script>\n\n</body>\n</html>\n`\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -928,
+        528
+      ],
+      "id": "9cc941be-2437-426d-aae7-de197c9653c1",
+      "name": "HTML Form Builder1"
+    },
+    {
+      "parameters": {
+        "path": "unified-kyc",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1376,
+        528
+      ],
+      "id": "88418fec-ec33-4242-8aca-f87b5599f7ce",
+      "name": "Webhook2",
+      "webhookId": "4f7c191a-8e6a-4072-9774-28e63c24f52d"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai_scan",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": "doc_data"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -480,
+        -96
+      ],
+      "id": "9935cb68-9788-4a45-86f2-e207d96425f7",
+      "name": "Webhook3",
+      "webhookId": "04abded4-310c-4327-8b78-c7d73fd2543e"
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "Retrieval Agent"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "Storing Required Doc list"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{ $('When Executed by Another Workflow').first().json.output.mandatory_documents.join(', ') }}"
+            },
+            {
+              "fieldId": "timestamp",
+              "fieldValue": "={{ $now }}"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "=={{ JSON.stringify($('When Executed by Another Workflow').first().json.output) }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -912,
+        64
+      ],
+      "id": "a640b9e4-1482-470c-9811-a6b63a13213f",
+      "name": "Store Doc list 1",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kyc_agent_logs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.query.account_number }}"
+            },
+            {
+              "keyName": "agent_name",
+              "keyValue": "Retrieval Agent"
+            },
+            {
+              "keyName": "action_taken",
+              "keyValue": "Storing Required Doc list"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1152,
+        528
+      ],
+      "id": "c5ab0f21-58a3-4388-985c-f085eae213fc",
+      "name": "Get Doc List from Db3",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  {\n    json: $('When Executed by Another Workflow').first().json\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        64
+      ],
+      "id": "205ab871-18af-4a09-a449-7b902d5552e9",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{\"<!DOCTYPE html>\\n<html lang=\\\"en\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>KYC Processing</title>\\n<style>\\n  * { box-sizing: border-box; margin: 0; padding: 0; }\\n  body {\\n    min-height: 100vh;\\n    background: linear-gradient(135deg, #f0f4ff 0%, #e8f5e9 100%);\\n    font-family: 'Segoe UI', Arial, sans-serif;\\n    display: flex;\\n    align-items: center;\\n    justify-content: center;\\n  }\\n  .card {\\n    background: white;\\n    border-radius: 24px;\\n    box-shadow: 0 20px 60px rgba(0,0,0,0.10);\\n    padding: 56px 48px;\\n    max-width: 520px;\\n    width: 90%;\\n    text-align: center;\\n  }\\n  .icon { font-size: 56px; margin-bottom: 20px; animation: pulse 2s infinite; }\\n  @keyframes pulse {\\n    0%,100% { transform: scale(1); }\\n    50% { transform: scale(1.08); }\\n  }\\n  h1 { color: #1a237e; font-size: 26px; margin-bottom: 12px; }\\n  .subtitle { color: #555; font-size: 15px; margin-bottom: 32px; line-height: 1.6; }\\n  .account-box {\\n    background: #f3f6ff;\\n    border: 1.5px solid #c5cae9;\\n    border-radius: 12px;\\n    padding: 14px 20px;\\n    margin-bottom: 32px;\\n    font-size: 14px;\\n    color: #3949ab;\\n  }\\n  .account-box strong { display: block; font-size: 18px; letter-spacing: 1px; }\\n  .steps { text-align: left; margin-bottom: 32px; }\\n  .step {\\n    display: flex;\\n    align-items: flex-start;\\n    gap: 12px;\\n    padding: 10px 0;\\n    border-bottom: 1px solid #f0f0f0;\\n  }\\n  .step:last-child { border-bottom: none; }\\n  .step-icon { font-size: 20px; min-width: 28px; }\\n  .step-text { font-size: 14px; color: #444; }\\n  .step-text strong { color: #1a237e; display: block; margin-bottom: 2px; }\\n  .verified-badge {\\n    display: inline-block;\\n    background: #e8f5e9;\\n    color: #2e7d32;\\n    border-radius: 8px;\\n    padding: 4px 12px;\\n    font-size: 13px;\\n    font-weight: 600;\\n    margin-bottom: 28px;\\n  }\\n  .footer { font-size: 12px; color: #aaa; margin-top: 8px; }\\n  .spinner {\\n    width: 40px; height: 40px;\\n    border: 4px solid #e8eaf6;\\n    border-top: 4px solid #3f51b5;\\n    border-radius: 50%;\\n    animation: spin 1s linear infinite;\\n    margin: 0 auto 24px;\\n  }\\n  @keyframes spin { to { transform: rotate(360deg); } }\\n</style>\\n</head>\\n<body>\\n<div class=\\\"card\\\">\\n  <div class=\\\"spinner\\\"></div>\\n  <div class=\\\"icon\\\">🔐</div>\\n  <h1>KYC Verification in Progress</h1>\\n  <p class=\\\"subtitle\\\">Your documents have been received and are now being reviewed by our AI-powered verification system. No further action is needed from your side.</p>\\n  <div class=\\\"account-box\\\">\\n    Account Number\\n    <strong>\" + $('Webhook3').first().json.body.account_number + \"</strong>\\n  </div>\\n  <div class=\\\"steps\\\">\\n    <div class=\\\"step\\\">\\n      <span class=\\\"step-icon\\\">✅</span>\\n      <div class=\\\"step-text\\\"><strong>Documents Uploaded</strong>All \" + $('Final Decision').first().json.total_docs + \" document(s) received successfully.</div>\\n    </div>\\n    <div class=\\\"step\\\">\\n      <span class=\\\"step-icon\\\">🤖</span>\\n      <div class=\\\"step-text\\\"><strong>AI Analysis Complete</strong>\" + $('Final Decision').first().json.verified_count + \" of \" + $('Final Decision').first().json.total_docs + \" document(s) verified.</div>\\n    </div>\\n    <div class=\\\"step\\\">\\n      <span class=\\\"step-icon\\\">⏳</span>\\n      <div class=\\\"step-text\\\"><strong>Decision Agent Review</strong>Our compliance engine is now performing final checks.</div>\\n    </div>\\n    <div class=\\\"step\\\">\\n      <span class=\\\"step-icon\\\">📧</span>\\n      <div class=\\\"step-text\\\"><strong>You Will Be Notified</strong>Results will be communicated to you once the review is complete.</div>\\n    </div>\\n  </div>\\n  <div class=\\\"verified-badge\\\">⚡ Estimated time: 2–5 minutes</div>\\n  <p class=\\\"footer\\\">Please do not close this page reference. You may safely close this window.</p>\\n</div>\\n</body>\\n</html>\"}}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        4576,
+        -320
+      ],
+      "id": "cb7624db-94a9-4a36-914a-455e620e55b1",
+      "name": "Respond to Webhook4"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1792,
+        -112
+      ],
+      "id": "4667d69d-b0fd-4c5c-8760-0dec85364c75",
+      "name": "Merge3"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1328,
+        64
+      ],
+      "id": "95e409af-c581-4878-98ce-dc2639d92f84",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{\n  JSON.stringify({\n    status: $('Final Decision').first().json.all_verified ? \"success\" : \"partial\",\n    account_number: $('Webhook1').first().json.body.account_number,\n    all_verified:   $('Final Decision').first().json.all_verified,\n    can_retry:      $('Final Decision').first().json.can_retry,\n    summary: {\n      total:    $('Final Decision').first().json.total_docs,\n      verified: $('Final Decision').first().json.verified_count,\n      rejected: $('Final Decision').first().json.rejected_count,\n      errors:   $('Final Decision').first().json.error_count\n    },\n    documents: $('Final Decision').first().json.documents.map(d => ({\n      slot:                d.uploaded_slot,\n      expected_type:       d.expected_type,\n      document_type:       d.document_type,\n      verification_status: d.verification_status,\n      rejection_reasons:   d.rejection_reasons || []\n    })),\n    instruction: $('Final Decision').first().json.all_verified\n      ? \"All documents verified successfully.\"\n      : $('Final Decision').first().json.can_retry\n        ? \"AI service was temporarily unavailable. Please resubmit — no re-upload needed.\"\n        : \"One or more documents failed verification. Please re-upload the rejected documents.\"\n  })\n}}",
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4928,
+        496
+      ],
+      "id": "8b11494d-0822-45a4-ada9-be6ad20820d0",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ecf53057-5995-401b-b058-827ced90982f",
+              "leftValue": "={{ $json.all_verified }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3808,
+        -208
+      ],
+      "id": "05e64414-e03a-41eb-b3a4-88ccb3270762",
+      "name": "IF All Verified"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nconst accountNumber = $('Webhook3').first().json.body.account_number;\n\nconst rejectedDocs = data.rejected_docs || [];\n\nconst uploadUrl =\n'http://localhost:5678/webhook/ai_scan';\n\nconst failedFields = rejectedDocs.map((doc, i) => {\n\n  const reasons = (doc.reasons || [])\n    .map(r => `<li>${r}</li>`)\n    .join('');\n\n  return `\n    <div class=\"doc-card\">\n\n      <div class=\"doc-title\">\n        ❌ ${doc.expected_type}\n      </div>\n\n      <div class=\"reason-box\">\n        <ul>${reasons}</ul>\n      </div>\n\n      <input\n        type=\"hidden\"\n        name=\"expected_type${i}\"\n        value=\"${doc.expected_type}\"\n      />\n\n      <input\n        type=\"file\"\n        name=\"doc_data${i}\"\n        accept=\".pdf,.jpg,.jpeg,.png\"\n        required\n      />\n\n    </div>\n  `;\n}).join('');\n\nreturn [{\n  json: {\n    html: `\n<!DOCTYPE html>\n<html>\n\n<head>\n\n<title>Retry Document Upload</title>\n\n<style>\n\nbody{\n  margin:0;\n  padding:40px;\n  background:#f4f7fb;\n  font-family:Arial;\n}\n\n.container{\n  max-width:700px;\n  margin:auto;\n  background:white;\n  padding:40px;\n  border-radius:20px;\n  box-shadow:0 10px 30px rgba(0,0,0,0.08);\n}\n\nh1{\n  color:#dc2626;\n}\n\n.subtitle{\n  color:#666;\n  margin-bottom:30px;\n}\n\n.doc-card{\n  border:2px solid #fecaca;\n  background:#fff5f5;\n  padding:20px;\n  border-radius:16px;\n  margin-bottom:25px;\n}\n\n.doc-title{\n  font-weight:bold;\n  margin-bottom:12px;\n  font-size:18px;\n}\n\n.reason-box{\n  background:white;\n  padding:12px;\n  border-radius:10px;\n  margin-bottom:15px;\n}\n\nul{\n  margin:0;\n  padding-left:18px;\n}\n\nbutton{\n  width:100%;\n  padding:16px;\n  border:none;\n  border-radius:14px;\n  background:#2563eb;\n  color:white;\n  font-size:16px;\n  font-weight:bold;\n  cursor:pointer;\n}\n\nbutton:hover{\n  background:#1d4ed8;\n}\n\n.success-box{\n  background:#ecfdf5;\n  color:#065f46;\n  padding:16px;\n  border-radius:12px;\n  margin-bottom:25px;\n}\n\n</style>\n\n</head>\n\n<body>\n\n<div class=\"container\">\n\n<h1>Document Re-upload Required</h1>\n\n<div class=\"subtitle\">\nSome documents failed verification.\nPlease upload only the failed documents below.\n</div>\n\n<div class=\"success-box\">\n✅ Verified documents are already accepted and do not need to be uploaded again.\n</div>\n\n<form\n  action=\"${uploadUrl}\"\n  method=\"POST\"\n  enctype=\"multipart/form-data\"\n>\n\n<input\n  type=\"hidden\"\n  name=\"account_number\"\n  value=\"${accountNumber}\"\n>\n\n${failedFields}\n\n<button type=\"submit\">\nRetry Verification\n</button>\n\n</form>\n\n</div>\n\n</body>\n</html>\n`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        -112
+      ],
+      "id": "cc5383ca-8b14-40c8-a628-b96590a43d52",
+      "name": "Build Retry HTML"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        4256,
+        -112
+      ],
+      "id": "8ce52454-283c-4de8-b745-a521dc7627a2",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{$json.html}}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        4032,
+        80
+      ],
+      "id": "e5627dfe-7829-49ec-8942-1720ef2c2a7c",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const accountNumber =\n  $('Get Doc List from Db')\n    .first()\n    .json\n    .account_number;\n\nreturn [\n  {\n    json: {\n      html: `<h1>Verification Temporarily Unavailable</h1>\n<p>Our AI Verification service is temporarily unavailable.\n\nPlease re-submit your documents to continue verification.</p>\n<form\n  action=\"http://localhost:5678/webhook/unified-kyc\"\n  method=\"GET\"\n>\n\n  <input\n    type=\"hidden\"\n    name=\"account_number\"\n    value=\"${accountNumber}\"\n  >\n\n  <button type=\"submit\">\n    Retry Upload\n  </button>\n\n</form>`\n    }\n  }\n];   "
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3808,
+        80
+      ],
+      "id": "b66dc8b1-8587-4fe5-8dfe-e5cd32ce9498",
+      "name": "System Error HTML"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9c896723-696f-4ab8-aae3-4f595e5854a3",
+              "leftValue": "={{$json.status}}",
+              "rightValue": "TEMPORARY_FAILURE",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3584,
+        -112
+      ],
+      "id": "6fd38590-05d6-4fd3-82ab-e1ce2c72c1eb",
+      "name": "If Sys Error"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        864,
+        -112
+      ],
+      "id": "e65e29e9-bcd9-4309-a6dc-3846b1ee322d",
+      "name": "Merge4"
+    },
+    {
+      "parameters": {
+        "binaryData": true,
+        "binaryPropertyName": "document",
+        "dataPropertyName": "document_hash"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        576,
+        -240
+      ],
+      "id": "10043a5f-4e52-4f77-8b2e-e503ba16aade",
+      "name": "Crypt Imgs"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "EogCpBs3zv76vOTp",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/EogCpBs3zv76vOTp",
+          "cachedResultName": "7_Decision Agent Final"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4832,
+        -320
+      ],
+      "id": "748ace34-46c4-4d2d-985d-cebf4c944274",
+      "name": "Call '7_Decision Agent Final'"
+    }
+  ],
+  "pinData": {
+    "Webhook3": [
+      {
+        "json": {
+          "headers": {
+            "host": "localhost:5678",
+            "connection": "keep-alive",
+            "content-length": "990294",
+            "cache-control": "max-age=0",
+            "sec-ch-ua": "\"Chromium\";v=\"148\", \"Brave\";v=\"148\", \"Not/A)Brand\";v=\"99\"",
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": "\"Windows\"",
+            "upgrade-insecure-requests": "1",
+            "content-type": "multipart/form-data; boundary=----WebKitFormBoundarypi5JQ6GY5tKwl5am",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+            "origin": "null",
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "sec-gpc": "1",
+            "accept-language": "en-US,en;q=0.7",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-user": "?1",
+            "sec-fetch-dest": "document",
+            "accept-encoding": "gzip, deflate, br, zstd"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "account_number": "123456789"
+          },
+          "webhookUrl": "http://localhost:5678/webhook/ai_scan",
+          "executionMode": "production"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Store Doc hash": {
+      "main": [
+        [
+          {
+            "node": "Pass Through After Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Document Splitter": {
+      "main": [
+        [
+          {
+            "node": "Merge4",
+            "type": "main",
+            "index": 1
+          },
+          {
+            "node": "Crypt Imgs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Gemini Payload": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Gemini Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini JSON": {
+      "main": [
+        [
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Engine": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cross Document Validator": {
+      "main": [
+        [
+          {
+            "node": "Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Decision": {
+      "main": [
+        [
+          {
+            "node": "If Sys Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Document": {
+      "main": [
+        [
+          {
+            "node": "Store Doc hash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Audit": {
+      "main": [
+        [
+          {
+            "node": "Pass Through After Error Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Process Registry1": {
+      "main": [
+        [
+          {
+            "node": "Audit Logging1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Logging1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Doc List from Db": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Document Splitter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge2": {
+      "main": [
+        [
+          {
+            "node": "Cross Document Validator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Gemini Error": {
+      "main": [
+        [
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Pass Through After Store": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pass Through After Error Audit": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Initialize Process Registry1": {
+      "main": [
+        [
+          {
+            "node": "Store Doc list 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML Form Builder1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook2": {
+      "main": [
+        [
+          {
+            "node": "Get Doc List from Db3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook3": {
+      "main": [
+        [
+          {
+            "node": "Get Doc List from Db",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Store Doc list 1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Doc List from Db3": {
+      "main": [
+        [
+          {
+            "node": "HTML Form Builder1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge3": {
+      "main": [
+        [
+          {
+            "node": "Validation Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Initialize Process Registry1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        []
+      ]
+    },
+    "Respond to Webhook4": {
+      "main": [
+        [
+          {
+            "node": "Call '7_Decision Agent Final'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF All Verified": {
+      "main": [
+        [
+          {
+            "node": "Update Process Registry1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Retry HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Retry HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "System Error HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Sys Error": {
+      "main": [
+        [
+          {
+            "node": "IF All Verified",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "System Error HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge4": {
+      "main": [
+        [
+          {
+            "node": "Prepare Gemini Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crypt Imgs": {
+      "main": [
+        [
+          {
+            "node": "Merge4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "bce49f43-b2ef-4aef-b63e-1374075d67fe",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "boVear7r8kePuibQ",
+  "tags": []
+}

@@ -1,0 +1,282 @@
+{
+  "name": "8_Banker Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  account_number,\n  process_id,\n  current_status,\n  current_step,\n  customer_segment,\n  risk_score,\n  is_flagged,\n  created_at,\n  last_updated\nFROM kyc_process_registry\nWHERE account_number = {{ $json.account_number }}\nLIMIT 1;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        192,
+        0
+      ],
+      "id": "3e051e7a-632e-4f97-b6a2-fb0c45aa96ae",
+      "name": "Fetch Process Registry",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT DISTINCT ON (action_taken)\n  log_id,\n  account_number,\n  agent_name,\n  action_taken,\n  insight_summary,\n  timestamp\nFROM kyc_agent_logs\nWHERE account_number = {{ $json.account_number }}\nORDER BY action_taken, timestamp DESC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        0
+      ],
+      "id": "56865a55-b175-4dd7-9556-add6b86f3ff3",
+      "name": "Fetch Agent Logs",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a senior banking compliance officer.\n\nYour task is to audit the FULL KYC workflow of a customer.\n\nYou must:\n- inspect whether all KYC steps were completed properly\n- inspect whether the customer appears risky\n- inspect whether manual review is required\n\nThen return ONE final banker decision.\n\nPossible outcomes:\n- APPROVED\n- MANUAL_REVIEW\n- REJECTED\n\nIMPORTANT RULES:\n\n- If risk score > 75 → MANUAL_REVIEW or REJECTED\n- If workflow incomplete → MANUAL_REVIEW\n- If all checks pass → APPROVED\n\nReturn ONLY valid JSON.\n\nPROCESS REGISTRY:\n{{ $('Fetch Process Registry').first().json }}\n\nAGENT LOGS:\n{{ $('Fetch Agent Logs').all() }}\n",
+        "hasOutputParser": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        672,
+        0
+      ],
+      "id": "47cb85bc-30a8-4022-a17c-11c7880571f4",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"final_status\": \"MANUAL_REVIEW\",\n  \"banker_reasoning\": \"Document validation failure detected in retrieval agent logs.\",\n  \"workflow_audit\": \"OCR completed, but validation mismatch exists for uploaded document type.\",\n  \"requires_manual_review\": true\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        944,
+        320
+      ],
+      "id": "53201a06-ba59-404d-bb24-63d306408319",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        624,
+        272
+      ],
+      "id": "4e1ae78d-8f0d-471e-9d32-ecc896d69615",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "8G3SaNbWuWKrwEZI",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "account_number",
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -64,
+        0
+      ],
+      "id": "10cd8f5d-d6f7-4f2c-bdb8-35dd56ae54b2",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "UkGiNAKabxY79agY",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/UkGiNAKabxY79agY",
+          "cachedResultName": "9_Template-Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "account_number": "={{ $('Fetch Process Registry').item.json.account_number }}"
+          },
+          "matchingColumns": [
+            "account_number"
+          ],
+          "schema": [
+            {
+              "id": "account_number",
+              "displayName": "account_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": true,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "c4888726-59cc-4ec8-844b-c3a30304cfbc",
+      "name": "Call '9_Template-Agent'"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO kyc_agent_logs (\n  agent_name,\n  action_taken,\n  insight_summary,\n  account_number\n)\nVALUES (\n  'Banker Agent',\n  '{{ $('AI Agent').first().json.output.final_status }}',\n  $$ {{ $('AI Agent').first().json.output.banker_reasoning }} $$,\n  {{ $('Fetch Process Registry').first().json.account_number }}\n);",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1040,
+        0
+      ],
+      "id": "a22a05fd-45c3-4532-8006-a75f3f9c3ab6",
+      "name": "Create Banker Log",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "account_number": 123456789
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Fetch Process Registry": {
+      "main": [
+        [
+          {
+            "node": "Fetch Agent Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Agent Logs": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Create Banker Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Fetch Process Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Banker Log": {
+      "main": [
+        [
+          {
+            "node": "Call '9_Template-Agent'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6889a04e-a6bd-4d06-bdb1-af74121436b8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "QmgkIt9QKSGuqZ7Y",
+  "tags": []
+}

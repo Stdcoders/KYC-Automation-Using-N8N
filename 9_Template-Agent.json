@@ -1,0 +1,806 @@
+{
+  "name": "9_Template-Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "account_number"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -736,
+        0
+      ],
+      "id": "7073a16a-d6b8-4e70-9809-11e8119a6168",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  c.first_name,\n  c.last_name,\n  c.email,\n  k.account_number\nFROM kyc_process_registry k\nJOIN \"Account\" a\n  ON k.account_number = a.account_number\nJOIN \"Customer\" c\n  ON a.customer_id = c.customer_id\nWHERE k.account_number =\n{{ $('When Executed by Another Workflow').first().json.account_number }};",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -528,
+        0
+      ],
+      "id": "84981c58-062d-4b06-9b9b-ccb36ca60bfa",
+      "name": "FETCH CUSTOMER DETAILS",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM kyc_agent_logs\nWHERE agent_name = 'Banker Agent'\nAND account_number = {{ $('When Executed by Another Workflow').first().json.account_number }}\nORDER BY timestamp DESC\nLIMIT 1;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        96
+      ],
+      "id": "ee272533-7c2c-46e1-8137-2a06683453b8",
+      "name": "FETCH BANKER AGENT LOG",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "898305ab-be95-4ca3-a5eb-dff7a481eecd",
+                    "leftValue": "={{ $json.action_taken }}",
+                    "rightValue": "REJECTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reject branch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "da1e6f3c-0ca0-4bdd-b919-8802b64f121e",
+                    "leftValue": "={{ $json.action_taken }}",
+                    "rightValue": "REJECTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notContains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "banker branch"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -32,
+        0
+      ],
+      "id": "e2bb7abb-f3e7-4309-8658-0548ad1a3261",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\n  \"Authorization\": \"Bearer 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\",\n  \"Content-Type\": \"application/json\"\n}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.1-8b-instant\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a banking KYC communication assistant.\\n\\nCustomer Name: {{$json.customer_name}}\\nStatus: {{$json.status}}\\nReason: {{$json.reason}}\\n\\nGenerate a professional email.\\n\\nSTRICT RULES:\\n- Output ONLY raw JSON (not string, not markdown)\\n- Do NOT wrap JSON in quotes\\n- Do NOT use placeholders like [Customer Name]\\n- Use actual values provided above\\n- No explanation\\n\\nReturn ONLY:\\n{\\n  \\\"subject\\\": \\\"...\\\",\\n  \\\"body\\\": \\\"...\\\"\\n}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        592,
+        96
+      ],
+      "id": "46e3d53a-1e99-47ec-80c4-ca9381bfee0e",
+      "name": "HTTP Request1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "73a7ac38-5482-41f2-b5e3-bf1b3e4d216a",
+              "name": "customer_name",
+              "value": "={{ $('FETCH CUSTOMER DETAILS').first().json.first_name }} {{ $('FETCH CUSTOMER DETAILS').first().json.last_name }}",
+              "type": "string"
+            },
+            {
+              "id": "c7b9b7cd-b6af-494b-9b12-da6648db7a36",
+              "name": "status",
+              "value": "={{ $('FETCH BANKER AGENT LOG').first().json.action_taken }}",
+              "type": "string"
+            },
+            {
+              "id": "0e345bc3-1872-4033-85be-e43e7d4aa35f",
+              "name": "reason",
+              "value": "={{ $('FETCH BANKER AGENT LOG').first().json.insight_summary }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        416,
+        96
+      ],
+      "id": "371060a9-2cbd-4312-b6c6-a5cf278766eb",
+      "name": "banker"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "{\n  \"Authorization\": \"Bearer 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\",\n  \"Content-Type\": \"application/json\"\n}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.1-8b-instant\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a banking KYC communication assistant. Customer Name: {{$json.customer_name}} Status: {{$json.status}} Generate a professional email for the customer regarding KYC rejection. Return ONLY valid JSON with subject and body.\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        432,
+        -144
+      ],
+      "id": "8c05ef20-20d3-46a8-926e-b694358282a6",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9c80b611-5ddb-4730-9013-684c0a1bdac8",
+              "name": "subject",
+              "value": "={{ JSON.parse($json.choices[0].message.content).subject }}",
+              "type": "string"
+            },
+            {
+              "id": "48d3780f-ce50-495c-a874-def122cceec5",
+              "name": "body",
+              "value": "={{ JSON.parse($json.choices[0].message.content).body }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        624,
+        -144
+      ],
+      "id": "72417364-2e77-4a94-9d80-d8fbb0517418",
+      "name": "Edit Fields1"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "kyc_email_logs",
+          "mode": "list",
+          "cachedResultName": "kyc_email_logs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $('FETCH CUSTOMER DETAILS').first().json.email }}",
+            "account_number": "={{ $('When Executed by Another Workflow').first().json.account_number }}",
+            "body": "={{ $('Edit Fields1').first().json.body }}",
+            "subject": "={{ $('Edit Fields1').first().json.subject }}",
+            "status": "PENDING",
+            "created_at": "2026-05-22T01:37:22"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "account_number",
+              "displayName": "account_number",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        832,
+        -144
+      ],
+      "id": "eb4ccfe1-c86e-4887-aded-b899af6ee86d",
+      "name": "Insert rows in a table",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "73a7ac38-5482-41f2-b5e3-bf1b3e4d216a",
+              "name": "customer_name",
+              "value": "={{ $('FETCH CUSTOMER DETAILS').first().json.first_name }} {{ $('FETCH CUSTOMER DETAILS').first().json.last_name }}",
+              "type": "string"
+            },
+            {
+              "id": "c7b9b7cd-b6af-494b-9b12-da6648db7a36",
+              "name": "status",
+              "value": "={{ $('FETCH DECISION AGENT LOG').first().json.action_taken }}",
+              "type": "string"
+            },
+            {
+              "id": "0e345bc3-1872-4033-85be-e43e7d4aa35f",
+              "name": "reason",
+              "value": "={{ $('FETCH DECISION AGENT LOG').first().json.insight_summary }}",
+              "type": "string"
+            },
+            {
+              "id": "edecaa54-4a7a-4db7-ac4e-bbee05078613",
+              "name": "prompt",
+              "value": "=You are a banking KYC communication assistant.  Customer Name: {{$json.customer_name}} Status: {{$json.status}} Reason: {{$json.reason}}  Generate a professional email.  STRICT RULES: - Output ONLY raw JSON - No markdown - No explanation  Return ONLY: {   \"subject\": \"...\",   \"body\": \"...\" }",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        -144
+      ],
+      "id": "beb1dc42-f72f-4408-b726-c822e4fcbc9d",
+      "name": "reject"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM kyc_agent_logs\nWHERE account_number = {{ $('When Executed by Another Workflow').first().json.account_number }}\nORDER BY timestamp DESC\nLIMIT 1;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -288,
+        0
+      ],
+      "id": "2e3bb57e-8c32-4e8b-8ac0-1950d04ba364",
+      "name": "FETCH DECISION AGENT LOG",
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0e5fb1d1-4906-45ed-9d0d-a0f6ab3687a0",
+              "name": "subject",
+              "value": "={{ JSON.parse($json.choices[0].message.content).subject }}",
+              "type": "string"
+            },
+            {
+              "id": "b9c76ca6-de53-46c5-8ff1-6eceb17c5ba2",
+              "name": "body",
+              "value": "={{ JSON.parse($json.choices[0].message.content).body }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        768,
+        96
+      ],
+      "id": "5b5967be-7209-475e-a268-31e6b120d32d",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "kyc_email_logs",
+          "mode": "list",
+          "cachedResultName": "kyc_email_logs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $('FETCH CUSTOMER DETAILS').first().json.email }}",
+            "account_number": "={{ $('When Executed by Another Workflow').first().json.account_number }}",
+            "body": "={{ $('Edit Fields').first().json.body }}",
+            "subject": "={{ $('Edit Fields').first().json.subject }}",
+            "status": "PENDING",
+            "created_at": "2026-05-22T01:37:22"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "account_number",
+              "displayName": "account_number",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        976,
+        96
+      ],
+      "id": "c3eac929-0ca1-4b01-9226-74a0cce9467a",
+      "name": "Insert rows in a table1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "zVi6AMtzj3JKs2Z5",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/zVi6AMtzj3JKs2Z5",
+          "cachedResultName": "10_Tool-Agent Final"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1040,
+        -144
+      ],
+      "id": "efa10473-4d0e-42f9-bd61-21c9ffa91290",
+      "name": "Call '10_Tool-Agent Final'"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "zVi6AMtzj3JKs2Z5",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/zVi6AMtzj3JKs2Z5",
+          "cachedResultName": "10_Tool-Agent Final"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1184,
+        96
+      ],
+      "id": "b6e19ecb-43de-4fdb-a9bb-8b58be5cb30c",
+      "name": "Call Tool Agent"
+    }
+  ],
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "account_number": 123456789
+        }
+      }
+    ]
+  },
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "FETCH CUSTOMER DETAILS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FETCH CUSTOMER DETAILS": {
+      "main": [
+        [
+          {
+            "node": "FETCH DECISION AGENT LOG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FETCH BANKER AGENT LOG": {
+      "main": [
+        [
+          {
+            "node": "banker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "reject",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FETCH BANKER AGENT LOG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "banker": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields1": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert rows in a table": {
+      "main": [
+        [
+          {
+            "node": "Call '10_Tool-Agent Final'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reject": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FETCH DECISION AGENT LOG": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert rows in a table1": {
+      "main": [
+        [
+          {
+            "node": "Call Tool Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7a0708d8-59a7-4ed3-9b6f-dfbb0aa4b5b0",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "UkGiNAKabxY79agY",
+  "tags": []
+}

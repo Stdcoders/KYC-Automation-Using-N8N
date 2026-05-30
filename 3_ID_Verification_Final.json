@@ -1,0 +1,577 @@
+{
+  "name": "3_ID_Verification_Final",
+  "nodes": [
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"myField\": \"value\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -1904,
+        1152
+      ],
+      "id": "0c46cc8a-4238-4153-811c-4a40ea40cd67",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaSyBvH7w1bNReFtYqqoweDwIc941aqm38BLs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.gemini_payload) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1712,
+        288
+      ],
+      "id": "09c71af9-f6c8-4565-a236-b9cd7232d9f6",
+      "name": "HTTP Request",
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Get the binary item safely\nconst item = $(\"ID Verification\").first();\nconst binaryField =\n  item.binary.aadhaar_file ||\n  item.binary.pan_file;\n\nif (!binaryField) {\n  throw new Error(\"Binary field 'doc_file' not found. Check your form field name.\");\n}\n\n// 2. Use n8n helper to get the actual file bytes\nconst fieldName =\n  item.binary.aadhaar_file\n    ? 'aadhaar_file'\n    : 'pan_file';\n\nconst buffer =\n  await this.helpers.getBinaryDataBuffer(0, fieldName);\n\n// 3. Convert bytes to the Base64 string Gemini requires\nconst base64String = buffer.toString('base64');\nconst mimeType = binaryField.mimeType || 'image/jpeg';\n\n// 4. Retrieve account number from your merge node\nconst accountNumber = $('Merge doc and data').first().json.body.account_number;\n\nreturn {\n  json: {\n    account_number: accountNumber,\n    gemini_payload: {\n      contents: [{\n        parts: [\n          {\n            text: \"You are a KYC document parser. Extract the following fields from this Indian ID document image: doc_type (must be exactly one of: AADHAAR, PAN, PASSPORT, DRIVING_LICENSE), doc_number, name, date_of_birth, expiry_date (if present, else null). Return ONLY a raw JSON object, no markdown, no explanation, no code blocks.\"\n          },\n          {\n            inline_data: {\n              mime_type: mimeType,\n              data: base64String\n            }\n          }\n        ]\n      }]\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1936,
+        288
+      ],
+      "id": "a5cfcfcd-6a50-4c8f-a896-9b3ebac5983d",
+      "name": "Code1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── HELPERS ───────────────────────────────────────────────────\nconst clean = (val) => val?.toString().trim() || '';\n\nconst normalizeDate = (d) => {\n  const str = clean(d);\n  if (!str) return '';\n\n  let dateObj;\n\n  // Case 1: ISO String from DB (e.g., 2004-10-24T18:30:00.000Z)\n  if (str.includes('T') || /^\\d{4}-\\d{2}-\\d{2}$/.test(str)) {\n    dateObj = new Date(str);\n  } \n  // Case 2: Indian Format from Doc (e.g., 25/10/2004 or 25-10-2004)\n  else if (/(\\d{2})[-\\/](\\d{2})[-\\/](\\d{4})/.test(str)) {\n    const [_, day, month, year] = str.match(/(\\d{2})[-\\/](\\d{2})[-\\/](\\d{4})/);\n    dateObj = new Date(year, month - 1, day);\n  }\n\n  // If we have a valid date, return DDMMYYYY using IST (India) context\n  if (dateObj && !isNaN(dateObj.getTime())) {\n    // We use Intl to ensure we get the date as it appears in India\n    const day = new Intl.DateTimeFormat('en-IN', { day: '2-digit', timeZone: 'Asia/Kolkata' }).format(dateObj);\n    const month = new Intl.DateTimeFormat('en-IN', { month: '2-digit', timeZone: 'Asia/Kolkata' }).format(dateObj);\n    const year = new Intl.DateTimeFormat('en-IN', { year: 'numeric', timeZone: 'Asia/Kolkata' }).format(dateObj);\n    return `${day}${month}${year}`;\n  }\n\n  // Fallback: Remove all non-numeric characters if parsing fails\n  return str.replace(/[^0-9]/g, '');\n};\n\n// ── PARSE GEMINI RESPONSE ─────────────────────────────────────\nlet parsed;\ntry {\n  const raw = $json.candidates[0].content.parts[0].text;\n  const cleaned = raw.replace(/```json|```/gi, '').trim();\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  return {\n    json: {\n      parse_error: true,\n      rejection_reason: 'Gemini response could not be parsed: ' + e.message\n    }\n  };\n}\n\n// ── DATA SOURCES ──────────────────────────────────────────────\nconst dbRecord = $('Get Customer Details').first().json; \nconst webhookData = $('ID Verification').first().json.body; \n\n// Database Fields (Source of Truth)\nconst dbFullName = clean(`${dbRecord.first_name} ${dbRecord.last_name}`).toLowerCase(); \nconst dbDob = clean(dbRecord.dob); \nconst dbPan = clean(dbRecord.pan).toUpperCase();\n\n// Extracted Fields (From Gemini OCR)\nconst docType = clean(parsed.doc_type).toUpperCase();\nconst docNumber = clean(parsed.doc_number);\nconst docName = clean(parsed.name).toLowerCase();\nconst docDob = clean(parsed.date_of_birth);\n\n// ── VALIDATIONS ───────────────────────────────────────────────\n// 1. Name Match Logic (Flexible inclusion)\nconst nameMatch = (\n  docName === dbFullName || \n  docName.includes(clean(dbRecord.first_name).toLowerCase()) || \n  docName.includes(clean(dbRecord.last_name).toLowerCase())\n);\n\n// 2. DOB Match Logic\nconst normalizedDbDob = normalizeDate(dbDob);\nconst normalizedDocDob = normalizeDate(docDob);\nconst dobMatch = (normalizedDbDob === normalizedDocDob) && normalizedDbDob !== '';\n\n// 3. Document Specific Validations\nconst docNumberValid = docNumber.length > 0;\nconst notExpired = !parsed.expiry_date || new Date(parsed.expiry_date) > new Date();\n\n// 4. PAN Specific Override (If PAN matches exactly, it's a strong pass)\nconst panMatch = (docType === 'PAN' && docNumber.toUpperCase() === dbPan);\n\n// ── FINAL DECISION LOGIC ──────────────────────────────────────\nlet rejection_reason = null;\n\nif (!docNumberValid) {\n  rejection_reason = 'Document number missing or empty';\n} else if (!notExpired) {\n  rejection_reason = `Document expired: ${parsed.expiry_date}`;\n} else if (!nameMatch && !panMatch) {\n  rejection_reason = `Name mismatch — DB: \"${dbFullName}\", Doc: \"${docName}\"`;\n} else if (!dobMatch) {\n  rejection_reason = `DOB mismatch — DB: \"${dbDob}\", Doc: \"${docDob}\"`;\n}\n\n// Final validity flag\nconst isValidDoc = (!rejection_reason);\n\n// ── RETURN DATA ───────────────────────────────────────────────\nreturn {\n  json: {\n    parse_error: false,\n    account_number: webhookData.account_number,\n    doc_type: docType,\n    doc_number: docNumber,\n    extracted_name: parsed.name,\n    extracted_dob: parsed.date_of_birth,\n    \n    // Comparison Results\n    name_match: nameMatch,\n    dob_match: dobMatch,\n    pan_match: panMatch,\n    doc_number_valid: docNumberValid,\n    not_expired: notExpired,\n    \n    // Final Status for Router & Database\n    is_valid_doc: isValidDoc,\n    rejection_reason: rejection_reason\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1488,
+        288
+      ],
+      "id": "4635d1e9-8c4f-4f7e-a707-21283f7cd020",
+      "name": "Doc Verification"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kyc_process_registry",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "condition": "eq",
+              "keyValue": "={{ $json.account_number }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "current_status",
+              "fieldValue": "ID_VERIFIED"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "DECISION_MAKER_PENDING"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1040,
+        0
+      ],
+      "id": "e6a976cb-9647-4e9e-99dd-b238da8b5506",
+      "name": "Update a row",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_documents",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "document_type",
+              "fieldValue": "={{ $json.doc_type }}"
+            },
+            {
+              "fieldId": "ocr_extracted_data",
+              "fieldValue": "={{ $('HTTP Request').item.json.candidates[0].content.parts[0].text }}"
+            },
+            {
+              "fieldId": "doc_hash",
+              "fieldValue": "={{ $('Code1').item.json.gemini_payload.contents[0].parts[1].inline_data.data }}"
+            },
+            {
+              "fieldId": "verification_status",
+              "fieldValue": "ID_Verified"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1040,
+        192
+      ],
+      "id": "9c0ede0a-a545-4209-8409-1720720959ca",
+      "name": "Create entry KYC Doc",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "KYC_MAKER"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "ID Documents verified successfully"
+            },
+            {
+              "fieldId": "timestamp",
+              "fieldValue": "={{ new Date().toISOString() }}"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "={{ JSON.stringify($json) }}"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{ $json.is_valid_doc      ? `✅ ID Verified: ${$json.doc_type} matches for ${$json.extracted_name}.`      : `❌ ID Rejected: ${$json.rejection_reason}`  }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -1040,
+        384
+      ],
+      "id": "59136096-483b-496c-9dd3-86c2db86197d",
+      "name": "Create Log in Agent Logs2",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "=kyc/verify-id",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -2832,
+        288
+      ],
+      "id": "b7cb19e4-c505-4185-b439-8b2db0875cea",
+      "name": "ID Verification",
+      "webhookId": "6ca53a86-a5d1-40a2-9cc3-74b501bd1913"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "611b9ba8-efa0-4ad8-9e0a-5647849f8b55",
+              "leftValue": "={{ $json.current_status }}",
+              "rightValue": "ACCOUNT_VERIFIED",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2384,
+        360
+      ],
+      "id": "229f25be-1301-457c-b5d8-47c71bbcb883",
+      "name": "Is Acc Verified"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -2160,
+        288
+      ],
+      "id": "84f54755-ae24-44a7-8301-a52fdaa7f775",
+      "name": "Merge doc and data"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<!DOCTYPE html>\n<html>\n<head>\n  <title>Redirecting...</title>\n\n  <script>\n    window.location.href =\n      \"http://localhost:5678/webhook/smart-kyc-form\";\n  </script>\n\n</head>\n\n<body>\n\n<h2>\n  Redirecting to Occupation Classification Form...\n</h2>\n\n</body>\n</html>",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -592,
+        96
+      ],
+      "id": "655519d9-87e3-40c7-869f-2e42345f0f0a",
+      "name": "Respond to Webhook4"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{\n{\n  \"valid\": $json.is_valid_doc,\n  \"rejection_reason\": $json.rejection_reason || \"\"\n}\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -1040,
+        576
+      ],
+      "id": "d60d385b-5e76-48f0-b0aa-81cc908958f6",
+      "name": "Respond to Webhook5"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7492e1b4-48c3-4718-9419-d7bb3a81e22e",
+              "leftValue": "={{ $json.rejection_reason }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1264,
+        288
+      ],
+      "id": "b969f184-dd0b-497c-8aaf-e7afddc4e6ca",
+      "name": "Is accpeted"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n    r.account_number,\n    r.current_status,\n    c.first_name,\n    c.last_name,\n    c.dob,\n    c.pan,\n    c.aadhaar,\n    c.address\nFROM kyc_process_registry r\nJOIN \"Account\" a ON r.account_number = a.account_number\nJOIN \"Customer\" c ON a.customer_id = c.customer_id\nWHERE r.account_number = {{ $node[\"ID Verification\"].json.body.account_number }};",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2608,
+        360
+      ],
+      "id": "7d4aec9f-0d02-4759-abdc-f018c9e83149",
+      "name": "Get Customer Details",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "hk62P604rOF0PCfb",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "chooseBranch"
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -816,
+        96
+      ],
+      "id": "05ad8ac0-d8a1-4f76-8366-a7cabf8ec135",
+      "name": "Wait for DB Operations"
+    }
+  ],
+  "pinData": {
+    "ID Verification": [
+      {
+        "json": {
+          "headers": {
+            "host": "localhost:5678",
+            "connection": "keep-alive",
+            "content-length": "137684",
+            "cache-control": "max-age=0",
+            "sec-ch-ua": "\"Chromium\";v=\"148\", \"Google Chrome\";v=\"148\", \"Not/A)Brand\";v=\"99\"",
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": "\"Windows\"",
+            "upgrade-insecure-requests": "1",
+            "content-type": "multipart/form-data; boundary=----WebKitFormBoundarypzCKhqa4F3R79mg2",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+            "origin": "null",
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-user": "?1",
+            "sec-fetch-dest": "document",
+            "accept-encoding": "gzip, deflate, br, zstd",
+            "accept-language": "en-US,en;q=0.9,hi;q=0.8"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "account_number": "123456789"
+          },
+          "webhookUrl": "http://localhost:5678/webhook/kyc/verify-id",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Doc Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Doc Verification": {
+      "main": [
+        [
+          {
+            "node": "Is accpeted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ID Verification": {
+      "main": [
+        [
+          {
+            "node": "Merge doc and data",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Customer Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Acc Verified": {
+      "main": [
+        [
+          {
+            "node": "Merge doc and data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge doc and data": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update a row": {
+      "main": [
+        [
+          {
+            "node": "Wait for DB Operations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create entry KYC Doc": {
+      "main": [
+        [
+          {
+            "node": "Wait for DB Operations",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Is accpeted": {
+      "main": [
+        [
+          {
+            "node": "Update a row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create entry KYC Doc",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Log in Agent Logs2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Customer Details": {
+      "main": [
+        [
+          {
+            "node": "Is Acc Verified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for DB Operations": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d7834bd6-cddc-446d-84bb-83181a02e5e1",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "IKP4qG7xoozS35Ga",
+  "tags": []
+}

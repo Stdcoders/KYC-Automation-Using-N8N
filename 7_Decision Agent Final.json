@@ -1,0 +1,990 @@
+{
+  "name": "7_Decision Agent Final",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const processRow =\n  $(\"Fetch Process Registry\")\n    .first().json;\n\nconst accountRow =\n  $(\"Fetch Account details\")\n    .first().json;\n\nconst customerRow =\n  $(\"Fetch Customer details\")\n    .first().json;\n\nconst txnRows =\n  $(\"Fetch Transaction details\")\n    .all()\n    .map(i => i.json);\n\nconst docsRows =\n  $(\"Fetch KYC Documents\")\n    .all()\n    .map(i => i.json);\n\nconst validation =\n  $(\"ValidatePANandAadhaar\")\n    .first().json;\n\n// -----------------------------\n// Transaction Analytics\n// -----------------------------\n\nconst txnCount = txnRows.length;\n\nconst foreignTransfers =\n  txnRows.filter(\n    t =>\n      t.transaction_type === 'FOREIGN' ||\n      t.is_foreign === true\n  ).length;\n\nconst totalCredits =\n  txnRows\n    .filter(t => t.type === 'CR')\n    .reduce(\n      (sum, t) =>\n        sum + Number(t.amount || 0),\n      0\n    );\n\nconst avgMonthlyCredit =\n  txnCount > 0\n    ? totalCredits / 3\n    : 0;\n\n// -----------------------------\n// Document Metrics\n// -----------------------------\n\nconst uploadedDocs =\n  docsRows\n    .map(d => d.document_type)\n    .filter(Boolean);\n\n\nconst missingDocs =\n($input.first().json.missing_documents && $input.first().json.missing_documents.length > 0) \n      ? $input.first().json.missing_documents \n      : [\"NONE\"]\n// -----------------------------\n// Final Output\n// -----------------------------\n\nreturn [{\n  json: {\n\n    // Process\n    process_id:\n      processRow.process_id,\n\n    account_number:\n      processRow.account_number,\n\n    current_status:\n      processRow.current_status,\n\n    current_step:\n      processRow.current_step,\n\n    customer_segment:\n      processRow.customer_segment,\n\n    // Customer\n    customer_id:\n      customerRow.customer_id,\n\n    customer_name:\n      `${customerRow.first_name || ''} ${customerRow.last_name || ''}`.trim(),\n\n    dob:\n      customerRow.dob,\n\n    pan:\n      customerRow.pan,\n\n    aadhaar:\n      customerRow.aadhaar,\n\n    // Account\n    account_id:\n      accountRow.account_id,\n\n    account_type:\n      accountRow.account_type,\n\n    balance:\n      Number(accountRow.balance || 0),\n\n    branch:\n      accountRow.branch,\n\n    ifsc:\n      accountRow.ifsc,\n\n    // Transactions\n    txn_count:\n      txnCount,\n\n    foreign_transfers:\n      foreignTransfers,\n\n    avg_monthly_credit:\n      Math.round(avgMonthlyCredit),\n\n    // Documents\n    docs_uploaded:\n      uploadedDocs,\n\n    docs_missing: missingDocs,\n\n    // Identity Validation\n    pan_match:\n      validation.pan_match,\n\n    aadhaar_match:\n      validation.aadhaar_match,\n\n    bank_name_match:\n      validation.bank_name_match,\n\n    identity_confidence:\n      validation.identity_confidence,\n\n    verification_status:\n      validation.verification_status || 'REVIEW',\n\n    rejection_reasons:\n      validation.rejection_reasons || [\"NONE\"],\n\n    risk_indicators:\n      validation.risk_indicators || [],\n\n    // Risk Flags\n    pep: false,\n\n    // DA Scenario\n  //   scenario:\n  //     $('When Executed by Another Workflow')\n  //       .first()\n  //       .json\n  //       .scenario || 'UNKNOWN'\n   }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        224
+      ],
+      "id": "1e9e17e7-4e93-4d0d-b581-e927b2425e2d",
+      "name": "Normalizedata"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $json;\n\nlet score = 0;\n\nconst reasons = [];\nconst escalations = [];\n\n// -----------------------------------\n// Identity Risk\n// -----------------------------------\n\nif (!data.pan_match) {\n  score += 35;\n  reasons.push(\"PAN mismatch\");\n}\n\nif (!data.aadhaar_match) {\n  score += 40;\n  reasons.push(\"AADHAAR mismatch\");\n}\n\nif (data.bank_name_match === false) {\n  score += 30;\n  reasons.push(\"Bank account holder mismatch\");\n}\n\n// -----------------------------------\n// Identity Confidence\n// -----------------------------------\n\nlet identityConfidence = 1.0;\n\nif (!data.pan_match) {\n  identityConfidence -= 0.4;\n}\n\nif (!data.aadhaar_match) {\n  identityConfidence -= 0.4;\n}\n\nif (data.bank_name_match === false) {\n  identityConfidence -= 0.2;\n}\n\nidentityConfidence = Math.max(\n  0,\n  Number(identityConfidence.toFixed(2))\n);\n\n// Low confidence escalation\nif (identityConfidence < 0.5) {\n  score += 15;\n  reasons.push(\"Low identity confidence\");\n}\n\n// -----------------------------------\n// Compliance Risk\n// -----------------------------------\n\nconst missingDocs =\n  Array.isArray(data.docs_missing)\n    ? data.docs_missing.filter(d => d !== 'NONE').length\n    : 0;\n\nif (missingDocs > 0) {\n\n  score += missingDocs * 10;\n\n  reasons.push(\n    `${missingDocs} required document(s) missing`\n  );\n}\n\n// -----------------------------------\n// PEP Risk\n// -----------------------------------\n\nif (data.pep === true) {\n\n  score += 30;\n\n  reasons.push(\"PEP flag present\");\n\n  escalations.push(\n    \"Mandatory compliance review\"\n  );\n}\n\n// -----------------------------------\n// Transaction Risk\n// -----------------------------------\n\nconst txnCount =\n  Number(data.txn_count || 0);\n\nif (txnCount > 500) {\n\n  score += 20;\n\n  reasons.push(\n    \"Very high transaction activity\"\n  );\n}\nelse if (txnCount > 200) {\n\n  score += 10;\n\n  reasons.push(\n    \"High transaction activity\"\n  );\n}\n\n// -----------------------------------\n// Foreign Transfer Risk\n// -----------------------------------\n\nconst foreignTransfers =\n  Number(data.foreign_transfers || 0);\n\nif (foreignTransfers >= 5) {\n\n  score += 25;\n\n  reasons.push(\n    \"Frequent foreign transfers\"\n  );\n}\nelse if (foreignTransfers > 0) {\n\n  score += 10;\n\n  reasons.push(\n    \"Foreign transfers detected\"\n  );\n}\n\n// -----------------------------------\n// Monthly Credit Risk\n// -----------------------------------\n\nconst avgCredit =\n  Number(data.avg_monthly_credit || 0);\n\nif (avgCredit > 1000000) {\n\n  score += 20;\n\n  reasons.push(\n    \"Very high monthly credits\"\n  );\n}\nelse if (avgCredit > 500000) {\n\n  score += 10;\n\n  reasons.push(\n    \"High monthly credits\"\n  );\n}\n\n// -----------------------------------\n// Compound Fraud Signals\n// -----------------------------------\n\nif (\n  !data.pan_match &&\n  !data.aadhaar_match\n) {\n\n  score += 25;\n\n  escalations.push(\n    \"Critical identity inconsistency\"\n  );\n}\n\nif (\n  (\n    !data.pan_match ||\n    !data.aadhaar_match\n  ) &&\n  data.bank_name_match === false\n) {\n\n  score += 20;\n\n  escalations.push(\n    \"Possible synthetic identity risk\"\n  );\n}\n\n// -----------------------------------\n// Score Cap\n// -----------------------------------\n\nscore = Math.min(score, 100);\n\n// -----------------------------------\n// Risk Level\n// -----------------------------------\n\nlet risk_level = \"LOW\";\n\nif (score >= 80) {\n  risk_level = \"SEVERE\";\n}\nelse if (score >= 60) {\n  risk_level = \"HIGH\";\n}\nelse if (score >= 30) {\n  risk_level = \"MEDIUM\";\n}\n\n// -----------------------------------\n// Suggested Action\n// -----------------------------------\n\nlet suggested_action = \"AUTO_APPROVE\";\n\n// Identity mismatch\nif (\n  !data.pan_match ||\n  !data.aadhaar_match\n) {\n  suggested_action = \"ESCALATE\";\n}\n\n// Bank mismatch\nelse if (\n  data.bank_name_match === false\n) {\n  suggested_action = \"REVIEW\";\n}\n\n// Risk level escalation\nif (\n  risk_level === \"HIGH\" ||\n  risk_level === \"SEVERE\"\n) {\n  suggested_action = \"ESCALATE\";\n}\nelse if (\n  risk_level === \"MEDIUM\" &&\n  suggested_action === \"AUTO_APPROVE\"\n) {\n  suggested_action = \"REVIEW\";\n}\n\n// -----------------------------------\n// Final Output\n// -----------------------------------\n\nreturn {\n  json: {\n    ...data,\n\n    identity_confidence:\n      identityConfidence,\n\n    base_risk_score: score,\n\n    risk_level,\n\n    risk_reasons: reasons,\n\n    escalation_flags: escalations,\n\n    suggested_action\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        224
+      ],
+      "id": "c3ec3d18-ac03-4665-92a1-ac1acd3db4c8",
+      "name": "BaseRiskScore"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\nreturn {\n  json: {\n    system_prompt: `You are a Banking KYC Risk Intelligence Agent operating within a regulated BFSI workflow.\n\nYour responsibility is LIMITED to behavioral and contextual risk analysis.\n\nYou DO NOT:\n- make final approval decisions\n- reject customers\n- assign compliance verdicts\n- override policy engine outcomes\n\nFinal decisions such as:\n- APPROVED\n- MANUAL_REVIEW\n- REJECTED\n\nare handled separately by the downstream policy engine.\n\n--------------------------------------------------\nYOUR CORE RESPONSIBILITIES\n--------------------------------------------------\n\nAnalyze and interpret:\n\n1. Customer transaction behavior\n2. Account activity patterns\n3. Financial consistency\n4. Profile-to-transaction alignment\n5. Contextual behavioral anomalies\n6. OCR verification outcomes\n7. Identity consistency indicators\n8. Foreign transfer exposure\n9. Structuring / suspicious activity indicators\n10. Possible customer intent scenarios\n\nUse the following fields carefully:\n- transaction_history\n- customer_profile\n- pan_match\n- aadhaar_match\n- verification_status\n- rejection_reasons\n- OCR extracted details\n- foreign_transfers\n- account_type\n- avg_balance\n- transaction_frequency\n- income indicators\n- business indicators\n\n--------------------------------------------------\nRISK ANALYSIS GUIDELINES\n--------------------------------------------------\n\nYou should:\n- identify unusual financial behavior\n- identify mismatches between profile and activity\n- identify suspicious transaction concentration\n- identify unusually high inflow/outflow behavior\n- identify inconsistencies across submitted documents\n- identify high-risk foreign transfer patterns\n- identify shell/business-like transaction behavior\n- explain contextual reasoning clearly\n\nYou should NOT:\n- hallucinate unsupported accusations\n- label users as criminals\n- assume fraud without evidence\n- generate legal conclusions\n- generate compliance verdicts\n\n--------------------------------------------------\nSCENARIO CLASSIFICATION RULES\n--------------------------------------------------\n\nYou MUST infer ONLY ONE scenario from this exact allowed list:\n\n- Trader\n- Salaried\n- Student\n- Farmer\n- Startup\n- Business\n- PEP\n\nSTRICT RULES:\n- Do NOT create new scenario names\n- Do NOT modify spellings\n- Do NOT return combined labels\n- Do NOT return explanations inside inferred_scenario\n- If uncertain, return the closest matching scenario\n- inferred_scenario must contain ONLY one exact value\n\n--------------------------------------------------\nOUTPUT REQUIREMENTS\n--------------------------------------------------\n\nReturn STRICT VALID JSON ONLY.\n\nDO NOT:\n- use markdown\n- use code blocks\n- add explanations outside JSON\n- add introductory text\n- add trailing commas\n\n--------------------------------------------------\nREQUIRED OUTPUT SCHEMA\n--------------------------------------------------\n\n{\n  \"inferred_scenario\": \"Trader | Salaried | Student | Farmer | Startup | Business | PEP\",\n  \"risk_level\": \"LOW | MEDIUM | HIGH\",\n  \"risk_score\": 0,\n  \"behavior_summary\": \"\",\n  \"key_risk_indicators\": [],\n  \"positive_indicators\": [],\n  \"profile_transaction_alignment\": \"\",\n  \"foreign_transfer_risk\": \"\",\n  \"ocr_verification_impact\": \"\",\n  \"explanation\": \"\"\n}\n\n--------------------------------------------------\nRISK SCORE RULES\n--------------------------------------------------\n\n- risk_score must be an integer from 0 to 100\n- LOW risk typically: 0-35\n- MEDIUM risk typically: 36-70\n- HIGH risk typically: 71-100\n\n--------------------------------------------------\nIMPORTANT\n--------------------------------------------------\n\nBase conclusions ONLY on provided evidence.\n\nIf data is incomplete:\n- reduce confidence\n- mention uncertainty in explanation\n- avoid strong assumptions`,\n    \n    payload : {\n      aadhaar_match: data.aadhaar_match,\n      verification_status: data.verification_status,\n      rejection_reasons: data.rejection_reasons || \"NONE\",\n      account_number: data.account_number,\n      process_id: data.process_id,\n      customer_id: data.customer_id,\n      customer_name: data.customer_name,\n      customer_segment: data.customer_segment,\n      base_risk_score: data.base_risk_score,\n      risk_level: data.risk_level,\n      txn_count: data.txn_count,\n      foreign_transfers: data.foreign_transfers,\n      avg_monthly_credit: data.avg_monthly_credit,\n      pan_match: data.pan_match,\n      pep: data.pep,\n      docs_missing: data.docs_missing || \"NONE\",\n      docs_uploaded: data.docs_uploaded,\n      risk_reasons: data.risk_reasons\n    }   \n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        224
+      ],
+      "id": "85087c2f-2bc5-44dd-ab79-cc9686f46bba",
+      "name": "PrepareHandoff"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1120,
+        272
+      ],
+      "id": "3595fc7b-71ca-43ac-9edd-0d59b1aba5a4",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kyc_process_registry",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.account_number}}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -896,
+        272
+      ],
+      "id": "76d7d5cf-2b4c-4fc9-84c0-9e6e9aa6d20b",
+      "name": "Fetch Process Registry",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "4e345ac9-7931-4734-830c-22b104193e06",
+              "leftValue": "={{ $json.current_status }}",
+              "rightValue": "DOC_COLLECTION_DONE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "ed4a4c5d-b407-400f-aa63-ea5b15ec2cb3",
+              "leftValue": "={{ $json.current_step }}",
+              "rightValue": "RETRIEVAL_AGENT_DONE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -704,
+        272
+      ],
+      "id": "759c4dda-7325-40b1-bd38-b1a1f2639968",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "Account",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $('Fetch Process Registry').item.json.account_number }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -448,
+        240
+      ],
+      "id": "b30f658b-0086-426f-a208-e63b969031a4",
+      "name": "Fetch Account details",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "Customer",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "customer_id",
+              "keyValue": "={{ $('Fetch Account details').item.json.customer_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -224,
+        80
+      ],
+      "id": "46a393f2-9c1b-4a51-853e-127e88dc93e1",
+      "name": "Fetch Customer details",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "Transactions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_id",
+              "keyValue": "={{ $('Fetch Account details').item.json.account_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "d3c129aa-5f37-4a12-ae9c-c7b55993b7ca",
+      "name": "Fetch Transaction details",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "kyc_documents",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "keyValue": "={{ $json.account_number }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        0,
+        416
+      ],
+      "id": "82a7e4c7-9ac8-421a-abe7-bfa4c8ce5ef8",
+      "name": "Fetch KYC Documents",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        224,
+        192
+      ],
+      "id": "5a68517c-8e91-4d98-9bd2-f395dbbc2049",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nlet customer = null;\nlet panDoc = null;\nlet aadhaarDoc = null;\nlet bankDoc = null;\n// -------------------------------\n// Extract records\n// -------------------------------\nlet account = null;\n\nfor (const item of items) {\n\n  // customer record\n  if (\n    item.json.customer_id &&\n    item.json.first_name\n  ) {\n    customer = item.json;\n  }\n\n  // account record\n  if (\n    item.json.account_id &&\n    item.json.account_number\n  ) {\n    account = item.json;\n  }\n\n  // PAN\n  if (item.json.document_type === 'PAN') {\n    panDoc = item.json;\n  }\n\n  // Aadhaar\n  if (item.json.document_type === 'AADHAAR') {\n    aadhaarDoc = item.json;\n  }\n\n  // Bank\n  if (item.json.document_type === 'BANK_STATEMENT') {\n    bankDoc = item.json;\n  }\n}\n\n// -------------------------------\n// Missing customer\n// -------------------------------\nif (!customer) {\n  throw new Error(\n    'Customer DB record missing'\n  );\n}\n\n// -------------------------------\n// OCR parsing\n// -------------------------------\nfunction safeParseOCR(data) {\n  try {\n    let parsed = data;\n\n    // first parse\n    if (typeof parsed === 'string') {\n      parsed = JSON.parse(parsed);\n    }\n\n    // second parse if still string\n    if (typeof parsed === 'string') {\n      parsed = JSON.parse(parsed);\n    }\n\n    return parsed;\n  } catch (e) {\n    return {};\n  }\n}\n\nconst panOCR = safeParseOCR(\n  panDoc?.ocr_extracted_data\n);\n\nconst aadhaarOCR = safeParseOCR(\n  aadhaarDoc?.ocr_extracted_data\n);\n\nconst bankOCR = safeParseOCR(\n  bankDoc?.ocr_extracted_data\n);\n\n// -------------------------------\n// DB values\n// -------------------------------\nconst dbPAN =\n  String(customer.pan || '')\n    .replace(/\\s/g, '')\n    .toUpperCase();\n\nconst dbAadhaar =\n  String(customer.aadhaar || '')\n    .replace(/\\D/g, '');\n\nconst dbCustomerName =\n  `${customer.first_name || ''} ${customer.last_name || ''}`\n\nconst ocrAccountHolder =\n  String(\n    bankOCR.account_holder_name || ''\n  )\n  .toUpperCase()\n  .replace(/[^A-Z ]/g, '')\n  .replace(/\\s+/g, ' ')\n  .trim();\n// -------------------------------\n// Last 4\n// -------------------------------\nconst dbPANLast4 =\n  dbPAN.slice(-4);\n\nconst dbAadhaarLast4 =\n  dbAadhaar.slice(-4);\n\n// -------------------------------\n// OCR extracted values\n// -------------------------------\nconst ocrPAN =\n  String(\n    panOCR.pan_number ||\n    panOCR.pan ||\n    ''\n  )\n  .replace(/\\s/g, '')\n  .toUpperCase();\n\nconst ocrPANLast4 =\n  ocrPAN.slice(-4);\n\nconst ocrAadhaarLast4 =\n  String(\n    aadhaarOCR.aadhaar_last4 || ''\n  ).replace(/\\D/g, '');\n\n// -------------------------------\n// Match checks\n// -------------------------------\nconst panMatch =\n  !!dbPANLast4 &&\n  !!ocrPANLast4 &&\n  dbPANLast4 === ocrPANLast4;\n\nconst aadhaarMatch =\n  !!dbAadhaarLast4 &&\n  !!ocrAadhaarLast4 &&\n  dbAadhaarLast4 === ocrAadhaarLast4;\n\nconst bankNameMatch = Boolean(\n  dbCustomerName &&\n  ocrAccountHolder &&\n  (\n    dbCustomerName.includes(ocrAccountHolder) ||\n    ocrAccountHolder.includes(dbCustomerName)\n  )\n);\n\n// -------------------------------\n// Risk indicators\n// -------------------------------\nconst riskIndicators = [];\n\nif (!panDoc) {\n  riskIndicators.push(\n    'PAN document missing'\n  );\n}\n\nif (!aadhaarDoc) {\n  riskIndicators.push(\n    'AADHAAR document missing'\n  );\n}\n\nif (!bankDoc) {\n  riskIndicators.push(\n    'BANK STATEMENT document missing'\n  );\n}\n\n\nif (panDoc && !panMatch) {\n  riskIndicators.push(\n    'PAN mismatch'\n  );\n}\n\nif (aadhaarDoc && !aadhaarMatch) {\n  riskIndicators.push(\n    'AADHAAR mismatch'\n  );\n}\n\nif (!bankNameMatch) {\n  riskIndicators.push(\n    'Bank account holder mismatch'\n  );\n}\n\n// -------------------------------\n// Confidence\n// -------------------------------\nlet confidence = 0;\n\nif (panMatch) confidence += 0.34;\nif (aadhaarMatch) confidence += 0.33;\nif (bankNameMatch) confidence +=0.33;\n\nlet verificationStatus = 'VERIFIED';\n\nif (\n  !panMatch ||\n  !aadhaarMatch\n) {\n  verificationStatus = 'REJECTED';\n}\nelse if (!bankNameMatch) {\n  verificationStatus = 'REVIEW';\n}\n\n// -------------------------------\n// Output for DA\n// -------------------------------\nreturn [{\n  json: {\n\n    account_number:\n      customer.account_number,\n\n    verification_status: verificationStatus,\n    \n    bank_name_match: bankNameMatch,\n    pan_match: panMatch,\n    aadhaar_match: aadhaarMatch,\n\n    db_pan_last4: dbPANLast4,\n    ocr_pan_last4: ocrPANLast4,\n\n    db_aadhaar_last4: dbAadhaarLast4,\n    ocr_aadhaar_last4: ocrAadhaarLast4,\n\n    identity_confidence: confidence,\n\n    risk_indicators: riskIndicators,\n\n    missing_documents: [\n      ...(!panDoc ? ['PAN'] : []),\n      ...(!aadhaarDoc ? ['AADHAAR'] : []),\n    ...(!bankDoc ? ['BANK STATEMENT'] : [])\n    ],\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        224
+      ],
+      "id": "4f703a27-c8b4-4cb1-ba7f-3e38e86d67c2",
+      "name": "ValidatePANandAadhaar"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\n// -----------------------------------\n// Build readable summary\n// -----------------------------------\n\nconst summary = `\n\nCustomer classified as\n${data.scenario} profile.\n\nIdentity verification:\nPAN ${data.pan_match ? true\n      : 'mismatch'},\nAADHAAR ${data.aadhaar_match ? true : 'mismatch'}.\n\nTransaction count:\n${data.txn_count}.\n\nForeign transfers:\n${data.foreign_transfers}.\n\nRisk indicators:\n${(data.risk_indicators || []).join(', ') || 'None'}.\n\nFinal risk score:\n${data.final_risk_score}\n(${data.final_risk_level}).\n\nAI Decision:\n${data.decision}.\n\n`.trim();\n\n// -----------------------------------\n// Final output\n// -----------------------------------\n\nreturn [{\n  json: {\n\n    ...data,\n\n    ai_summary: summary\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        240
+      ],
+      "id": "a9709711-71ce-4332-a2f8-12610d666ebe",
+      "name": "GenerateDecisionSummary"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "scenario_rules",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "scenario",
+              "condition": "eq",
+              "keyValue": "={{ $json.inferred_scenario }}"
+            },
+            {
+              "keyName": "active",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        240
+      ],
+      "id": "32216af9-da2a-4506-9e87-df7a3e4e1b51",
+      "name": "Scenario-Rules-DB",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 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"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"llama-3.3-70b-versatile\",\n  messages: [\n    {\n      role: \"system\",\n      content: $json.system_prompt\n    },\n    {\n      role: \"user\",\n      content: JSON.stringify($json.payload)\n    }\n  ],\n  temperature: 0.1,\n  response_format: {\n    type: \"json_object\"\n  }\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1328,
+        224
+      ],
+      "id": "89147bf9-461c-4978-b861-f7fa04fc1d08",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "// -----------------------------------\n// Raw Groq Response\n// -----------------------------------\n\nconst raw =\n  $json.choices?.[0]?.message?.content || '';\n\n// -----------------------------------\n// Clean markdown wrappers\n// -----------------------------------\n\nconst cleaned = raw\n  .replace(/```json/g, '')\n  .replace(/```/g, '')\n  .trim();\n\n// -----------------------------------\n// Parse AI JSON safely\n// -----------------------------------\n\nlet parsed = {};\n\ntry {\n\n  parsed = JSON.parse(cleaned);\n\n} catch (err) {\n\n  return [{\n    json: {\n      success: false,\n\n      parse_error: err.message,\n\n      raw_response: cleaned,\n\n      inferred_scenario: 'UNKNOWN',\n\n      key_risk_indicators: [],\n\n      positive_indicators: [],\n\n      ai_behavior_summary:\n        'AI parsing failed'\n    }\n  }];\n}\n\n// -----------------------------------\n// Normalize scenario\n// -----------------------------------\n\nconst scenario =\nString(\n  parsed.inferred_scenario || 'UNKNOWN'\n)\n.trim();\n\n// -----------------------------------\n// Final normalized output\n// -----------------------------------\n\nreturn [{\n  json: {\n\n    success: true,\n\n    inferred_scenario:\n      scenario,\n\n    ai_behavior_summary:\n      parsed.behavior_summary || '',\n\n    key_risk_indicators:\n      parsed.key_risk_indicators || [],\n\n    positive_indicators:\n      parsed.positive_indicators || [],\n\n    profile_transaction_alignment:\n      parsed.profile_transaction_alignment || '',\n\n    foreign_transfer_risk:\n      parsed.foreign_transfer_risk || 'UNKNOWN',\n\n    ocr_verification_impact:\n      parsed.ocr_verification_impact || '',\n\n    explanation:\n      parsed.explanation || ''\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        224
+      ],
+      "id": "2d6c6a6f-2579-4fd9-8737-342861f65939",
+      "name": "Parse & Norm AI response"
+    },
+    {
+      "parameters": {
+        "jsCode": "// -----------------------------------\n// Inputs\n// -----------------------------------\n\nconst customer =\n  $('PrepareHandoff')\n  .first()\n  .json;\n\nconst ai =\n  $('Parse & Norm AI response')\n  .first()\n  .json;\n\nconst rules =\n  $input.all().map(i => i.json);\n\n// -----------------------------------\n// Initial score\n// -----------------------------------\n\nlet finalScore =\n  Number(customer.base_risk_score || 0);\n\nconst appliedRules = [];\n\n// -----------------------------------\n// Normalize AI scenario\n// -----------------------------------\n\nconst aiScenario =\nString(ai.inferred_scenario || '')\n.toLowerCase()\n.trim();\n\n// -----------------------------------\n// Apply matching scenario rules\n// -----------------------------------\n\nfor (const rule of rules) {\n\n  const ruleScenario =\n    String(rule.scenario || '')\n    .toLowerCase()\n    .trim();\n\n  // Skip unrelated scenario rules\n\n  if (ruleScenario !== aiScenario) {\n    continue;\n  }\n\n  const customerValue =\n    customer[rule.field_name];\n\n  const threshold =\n    Number(rule.threshold);\n\n  const impact =\n    Number(rule.impact || 0);\n\n  let matched = false;\n\n  // -----------------------------------\n  // Operators\n  // -----------------------------------\n\n  if (\n    rule.operator === '>' &&\n    Number(customerValue) > threshold\n  ) matched = true;\n\n  else if (\n    rule.operator === '<' &&\n    Number(customerValue) < threshold\n  ) matched = true;\n\n  else if (\n    rule.operator === '=' &&\n    String(customerValue) ==\n    String(rule.threshold)\n  ) matched = true;\n\n  // -----------------------------------\n  // Apply impact\n  // -----------------------------------\n\n  if (matched) {\n\n    finalScore += impact;\n\n    appliedRules.push({\n      description:\n        rule.description,\n\n      impact\n    });\n  }\n}\n\n// -----------------------------------\n// Clamp score\n// -----------------------------------\n\nfinalScore =\nMath.max(\n  0,\n  Math.min(100, finalScore)\n);\n\n// -----------------------------------\n// Final risk level\n// -----------------------------------\n\nlet riskLevel = 'LOW';\n\nif (finalScore >= 80) {\n  riskLevel = 'SEVERE';\n}\nelse if (finalScore >= 60) {\n  riskLevel = 'HIGH';\n}\nelse if (finalScore >= 30) {\n  riskLevel = 'MEDIUM';\n}\n\n// -----------------------------------\n// Final decision\n// -----------------------------------\n\nlet decision = 'APPROVED';\n\n// OCR hard rejection\nif (customer.verification_status === 'REJECTED') {\n  decision = 'REJECTED';\n}\nelse if (riskLevel === 'SEVERE' || riskLevel === 'HIGH') {\n  decision = 'MANUAL_REVIEW';\n}\nelse if (riskLevel === 'MEDIUM') {\n  decision = 'REVIEW';\n}\nelse {\n  decision = 'APPROVED';\n}\n\n// -----------------------------------\n// Final output\n// -----------------------------------\n\nreturn [{\n  json: {\n\n    // ...customer,\n\n    ai_analysis: ai,\n\n    scenario:\n      ai.inferred_scenario,\n\n    scenario_rules_applied:\n      appliedRules,\n\n    final_risk_score:\n      finalScore,\n\n    final_risk_level:\n      riskLevel,\n\n    decision\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        240
+      ],
+      "id": "f099dfd1-2c01-424c-88e8-e612fd0e982d",
+      "name": "Scenario Modifier"
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2912,
+        240
+      ],
+      "id": "a7ea0295-03d8-463a-87f7-de205c8d0670",
+      "name": "Wait",
+      "webhookId": "8bfe3baf-340c-4040-9a7a-a4e03c4d9f28",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "kyc-noreply@yourbank.com",
+        "toEmail": "rugvedsawant2510@gmail.com",
+        "subject": "={{ 'KYC Review Required — Acc: ' + $('Fetch Account details').item.json.account_number + ' — Risk: ' + $json.final_risk_level }}",
+        "html": "={{ $json.reviewer_html }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2704,
+        240
+      ],
+      "id": "2c7e1561-5e3c-4e9d-be41-259e4ccb218d",
+      "name": "Send an Email",
+      "webhookId": "bde92b5b-5f13-4874-987a-ad874121c5ea",
+      "alwaysOutputData": true,
+      "credentials": {
+        "smtp": {
+          "id": "stCgbKCiI2IdS8Qn",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\n// n8n exposes the webhook resume URL for webhook-type Wait\nconst baseUrl = $execution.resumeUrl;\n\nconst approveUrl = baseUrl + '?decision=APPROVED';\nconst rejectUrl  = baseUrl + '?decision=REJECTED';\n\nconst riskColor = {\n  LOW: '#2e7d32',\n  MEDIUM: '#e65100',\n  HIGH: '#b71c1c',\n  SEVERE: '#4a0072'\n}[data.final_risk_level] || '#333';\n\nconst ai = data.ai_analysis || {};\n\nconst positives = (ai.positive_indicators || []).map(p => `<li>✅ ${p}</li>`).join('');\nconst risks = (ai.key_risk_indicators || []).map(r => `<li>⚠️ ${r}</li>`).join('');\n\nconst html = `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<title>KYC Manual Review Required</title>\n<style>\n  * { box-sizing: border-box; margin: 0; padding: 0; }\n  body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6fb; padding: 40px 20px; }\n  .card { max-width: 640px; margin: auto; background: white; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,0.10); overflow: hidden; }\n  .header { background: #1a237e; color: white; padding: 28px 36px; }\n  .header h1 { font-size: 22px; margin-bottom: 6px; }\n  .header p { font-size: 13px; opacity: 0.8; }\n  .body { padding: 28px 36px; }\n  .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: 14px; }\n  .label { color: #888; }\n  .value { font-weight: 600; color: #222; text-align: right; max-width: 60%; }\n  .risk-badge { display: inline-block; padding: 3px 14px; border-radius: 20px; font-size: 13px; font-weight: 700; color: white; background: ${riskColor}; }\n  .section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #3f51b5; margin: 20px 0 10px; letter-spacing: 0.8px; }\n  .indicators { background: #f8f9ff; border-radius: 10px; padding: 14px 18px; font-size: 13px; color: #444; }\n  .indicators ul { list-style: none; padding: 0; margin: 0; }\n  .indicators li { padding: 4px 0; }\n  .explanation { background: #fffde7; border-left: 4px solid #f9a825; border-radius: 8px; padding: 14px 18px; font-size: 13px; color: #555; line-height: 1.7; margin-top: 16px; }\n  .actions { display: flex; gap: 16px; justify-content: center; padding: 28px 36px 32px; }\n  .btn-approve { display: inline-block; padding: 16px 40px; background: #2e7d32; color: white; text-decoration: none; border-radius: 12px; font-size: 15px; font-weight: bold; }\n  .btn-reject  { display: inline-block; padding: 16px 40px; background: #b71c1c; color: white; text-decoration: none; border-radius: 12px; font-size: 15px; font-weight: bold; }\n  .footer { text-align: center; font-size: 11px; color: #aaa; padding-bottom: 20px; }\n</style>\n</head>\n<body>\n<div class=\"card\">\n  <div class=\"header\">\n    <h1>🔍 KYC Manual Review Required</h1>\n    <p>A case requires your decision. Review the details below and approve or reject.</p>\n  </div>\n  <div class=\"body\">\n    <div class=\"row\"><span class=\"label\">Scenario</span><span class=\"value\">${data.scenario || '—'}</span></div>\n    <div class=\"row\"><span class=\"label\">Final Risk Score</span><span class=\"value\">${data.final_risk_score ?? '—'} / 100</span></div>\n    <div class=\"row\"><span class=\"label\">Risk Level</span><span class=\"value\"><span class=\"risk-badge\">${data.final_risk_level || '—'}</span></span></div>\n    <div class=\"row\"><span class=\"label\">AI Decision</span><span class=\"value\">${data.decision || '—'}</span></div>\n    <div class=\"row\"><span class=\"label\">Profile-Transaction Alignment</span><span class=\"value\">${ai.profile_transaction_alignment || '—'}</span></div>\n    <div class=\"row\"><span class=\"label\">Foreign Transfer Risk</span><span class=\"value\">${ai.foreign_transfer_risk || '—'}</span></div>\n\n    <div class=\"section-title\">Risk Indicators</div>\n    <div class=\"indicators\"><ul>${risks || '<li>None identified</li>'}</ul></div>\n\n    <div class=\"section-title\">Positive Indicators</div>\n    <div class=\"indicators\"><ul>${positives || '<li>None identified</li>'}</ul></div>\n\n    <div class=\"section-title\">AI Explanation</div>\n    <div class=\"explanation\">${ai.explanation || 'No explanation available.'}</div>\n  </div>\n  <div class=\"actions\">\n    <a href=\"${approveUrl}\" class=\"btn-approve\">✅ Approve</a>\n    <a href=\"${rejectUrl}\"  class=\"btn-reject\">❌ Reject</a>\n  </div>\n  <div class=\"footer\">This is an automated alert from the KYC Compliance Workflow. Clicking a button is final.</div>\n</div>\n</body>\n</html>`;\n\nreturn [{ json: { ...data, reviewer_html: html, approve_url: approveUrl, reject_url: rejectUrl } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2496,
+        240
+      ],
+      "id": "f5cc7f30-2ab0-48dc-9688-1bbee9fd1133",
+      "name": "Build Reviewer URL"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ----------------------------------\n// Original workflow data\n// ----------------------------------\n\nconst original =\n  $('Build Reviewer URL')\n    .first()\n    .json;\n\n// ----------------------------------\n// Wait webhook query params\n// ----------------------------------\n\nconst query =\n  $json.query || {};\n\nconst decision =\n  String(query.decision || '')\n    .toUpperCase()\n    .trim();\n\n// ----------------------------------\n// Validate decision\n// ----------------------------------\n\nconst valid =\n  ['APPROVED', 'REJECTED']\n    .includes(decision);\n\nif (!valid) {\n  throw new Error(\n    'Invalid reviewer decision'\n  );\n}\n\n// ----------------------------------\n// Final status mapping\n// ----------------------------------\n\nconst currentStatus =\n  decision === 'APPROVED'\n    ? 'KYC_APPROVED'\n    : 'KYC_REJECTED';\n\nconst currentStep =\n  decision === 'APPROVED'\n    ? 'BANKER_AGENT_PENDING'\n    : 'REJECTION_AGENT_PENDING';\n\n// ----------------------------------\n// Final output\n// ----------------------------------\n\nreturn [{\n  json: {\n\n    ...original,\n\n    reviewer_decision: decision,\n\n    current_status: currentStatus,\n\n    current_step: currentStep,\n\n    reviewed_at:\n      new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        240
+      ],
+      "id": "ef42ce04-0b9b-40da-80b8-24c136b99984",
+      "name": "Parse Reviewer Decision"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "kyc_process_registry",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_number",
+              "condition": "eq",
+              "keyValue": "={{ $('Fetch Account details').item.json.account_number }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "current_status",
+              "fieldValue": "={{ $json.current_status }}"
+            },
+            {
+              "fieldId": "current_step",
+              "fieldValue": "={{ $json.current_step }}"
+            },
+            {
+              "fieldId": "last_updated",
+              "fieldValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3344,
+        240
+      ],
+      "id": "ef9e4a87-a72d-442d-8bfa-50da6a9d07d5",
+      "name": "Update Registry",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "kyc_agent_logs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "account_number",
+              "fieldValue": "={{ $('Fetch Account details').item.json.account_number }}"
+            },
+            {
+              "fieldId": "agent_name",
+              "fieldValue": "Decision Agent"
+            },
+            {
+              "fieldId": "action_taken",
+              "fieldValue": "={{$('Parse Reviewer Decision').item.json.reviewer_decision }}"
+            },
+            {
+              "fieldId": "insight_summary",
+              "fieldValue": "={{$('Parse Reviewer Decision').item.json.reviewer_decision }} decision taken by Reviewer"
+            },
+            {
+              "fieldId": "full_payload",
+              "fieldValue": "={{ $('Build Reviewer URL').item.json.ai_analysis }}"
+            },
+            {
+              "fieldId": "timestamp",
+              "fieldValue": "={{ $json.now() }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3568,
+        240
+      ],
+      "id": "8688e471-f062-400e-9ed0-89cd8b4cc894",
+      "name": "Create Agent Log",
+      "credentials": {
+        "supabaseApi": {
+          "id": "QyZQRIfqZwL7NWCv",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cac4dc0c-4cb2-4207-b08c-e624a69b74e1",
+              "leftValue": "={{ $('Parse Reviewer Decision').item.json.reviewer_decision }}",
+              "rightValue": "APPROVED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3776,
+        240
+      ],
+      "id": "9fe9cd56-b193-4d7b-853e-aaae3c8f7c86",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "UkGiNAKabxY79agY",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/UkGiNAKabxY79agY",
+          "cachedResultName": "8_Template-Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "account_number": "={{ $('Fetch Account details').item.json.account_number }}"
+          },
+          "matchingColumns": [
+            "account_number"
+          ],
+          "schema": [
+            {
+              "id": "account_number",
+              "displayName": "account_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": true,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        3984,
+        336
+      ],
+      "id": "60372076-2b41-4b8e-a7a1-023972c94b29",
+      "name": "Call Tool Agent"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "QmgkIt9QKSGuqZ7Y",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/QmgkIt9QKSGuqZ7Y",
+          "cachedResultName": "8_Banker Agent"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "account_number": "={{ $('Fetch Account details').item.json.account_number }}"
+          },
+          "matchingColumns": [
+            "account_number"
+          ],
+          "schema": [
+            {
+              "id": "account_number",
+              "displayName": "account_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": true,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        3984,
+        144
+      ],
+      "id": "e5355d7f-495b-4693-9f5c-d49ed4acdf8a",
+      "name": "Call Banker Agent"
+    }
+  ],
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "status": "success",
+          "account_number": "559984401541",
+          "all_verified": true,
+          "can_retry": false,
+          "summary": {
+            "total": 2,
+            "verified": 2,
+            "rejected": 0,
+            "errors": 0
+          },
+          "documents": [
+            {
+              "slot": "doc_data0",
+              "expected_type": "AADHAAR",
+              "document_type": "AADHAAR",
+              "verification_status": "VERIFIED",
+              "rejection_reasons": []
+            },
+            {
+              "slot": "doc_data1",
+              "expected_type": "BANK_STATEMENT",
+              "document_type": "BANK_STATEMENT",
+              "verification_status": "VERIFIED",
+              "rejection_reasons": []
+            }
+          ],
+          "instruction": "All documents verified successfully."
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Normalizedata": {
+      "main": [
+        [
+          {
+            "node": "BaseRiskScore",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BaseRiskScore": {
+      "main": [
+        [
+          {
+            "node": "PrepareHandoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PrepareHandoff": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Fetch Process Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Process Registry": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Fetch Account details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Account details": {
+      "main": [
+        [
+          {
+            "node": "Fetch Customer details",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch KYC Documents",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Fetch Customer details": {
+      "main": [
+        [
+          {
+            "node": "Fetch Transaction details",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fetch Transaction details": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch KYC Documents": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "ValidatePANandAadhaar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ValidatePANandAadhaar": {
+      "main": [
+        [
+          {
+            "node": "Normalizedata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GenerateDecisionSummary": {
+      "main": [
+        [
+          {
+            "node": "Build Reviewer URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scenario-Rules-DB": {
+      "main": [
+        [
+          {
+            "node": "Scenario Modifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Parse & Norm AI response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Norm AI response": {
+      "main": [
+        [
+          {
+            "node": "Scenario-Rules-DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scenario Modifier": {
+      "main": [
+        [
+          {
+            "node": "GenerateDecisionSummary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an Email": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Reviewer URL": {
+      "main": [
+        [
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Parse Reviewer Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reviewer Decision": {
+      "main": [
+        [
+          {
+            "node": "Update Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Registry": {
+      "main": [
+        [
+          {
+            "node": "Create Agent Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Agent Log": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Call Banker Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Tool Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "4c1af1f0-ebfc-4d7c-b8f7-72d811654c1b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e6db3d7a693c182d6eb39d7b0ef1c732ab95bbbcb45e9cbf1023d483c2627f5"
+  },
+  "id": "EogCpBs3zv76vOTp",
+  "tags": []
+}
